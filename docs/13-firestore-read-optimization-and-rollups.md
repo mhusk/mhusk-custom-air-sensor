@@ -29,6 +29,7 @@ Before this optimization, every 5-minute sensor reading wrote one immutable docu
 | Save Device Settings / Reboot | ~390+ reads | ~2–4 reads *(overview only)* | ~2–4 reads | **~99%** |
 | MCP `get_air_quality_summary(30d)` | up to 10,000 reads | ~31 reads | ~31 reads | **99.7%** |
 | Background `syncOutdoorOnReading` (fresh) | 2 reads / reading | 1 read / reading *(rollup write = 0 reads)* | 1 read / reading | **50%** |
+| Background `processReadingForExperiments` (steady state, 0 pending) | 1 unbounded `experiments` query + 1 detector read / reading | **0 `experiments` queries** *(2 doc reads: `pending_evaluations` + detector state)* | **0 `experiments` queries** | **100% query scan removal** |
 
 ---
 
@@ -104,6 +105,15 @@ Firestore automatically indexes every field—including nested map fields—up t
   - **Lazy Fleet Loading (`loadFirmwareReleases`):** Firmware release manifests are fetched only when the user opens the **Fleet & Firmware** tab (cached for 5 minutes).
   - **Targeted Refreshes (`refreshOverviewOnly`):** Saving Device Settings, queueing a reboot, or promoting firmware refreshes only `/api/dashboard/overview?refresh=1`, skipping chart and release reloads. Clicking the top-bar **Refresh** button clears `chartsCache` and sends `?refresh=1` to reload live data immediately.
 
+### 4. Zero-Scan Pending Experiment Index & Bounded Experiment Queries (F9 Refactor)
+Once passive experiment detection and opportunistic finalization were wired into `syncOutdoorOnReading`, calling `finalizeDuePendingExperiments()` on every 5-minute sensor reading ran an unbounded `experiments.where("status", "==", "pending_evaluation").get()` query even when zero experiments were pending, and `detectUnlabeledEventCandidate()` scanned at least 100 `experiments` docs on every sharp step change.
+
+[`functions/src/services/experiments.ts`](../functions/src/services/experiments.ts) now eliminates that scan amplification without requiring any new Firestore composite indexes:
+- **Single-Doc Pending Index (`house_playbook/pending_evaluations`):** An Admin-SDK-only metadata document (separate from frozen `house_playbook/summary` and locked down by the catch-all deny rule in `firestore.rules`) tracks pending evaluation IDs and their `earliest_due_at_ms`, updated transactionally whenever experiments enter or leave `pending_evaluation`.
+- **Zero-Scan Steady-State Fast Path:** On steady-state readings (0 pending experiments or `earliest_due_at_ms > now`), `processReadingForExperiments()` executes **0 `experiments` collection queries** (just 2 single-doc reads: `house_playbook/pending_evaluations` and `experiment_detector_state/{deviceId}`). When experiments are due, `finalizeDuePendingExperiments()` fetches only due IDs via `db.getAll(...)` (capped at `MAX_FINALIZE_PER_INVOCATION = 25`), passes `prefetched` records to skip redundant `getExperiment()` re-reads, and runs a one-time bounded (`100`) bootstrap scan if the index doc does not yet exist.
+- **Bounded Single-Field Queries:** `rebuildHousePlaybook()` caps evaluated reads at `500`, unfiltered `listExperiments()` sets `scanLimit = limit`, and `detectUnlabeledEventCandidate()` checks overlaps with two bounded single-field queries (`status == "active"` limit `20` + 48-hour `started_at` lookback limit `20`) instead of a 100-doc collection scan.
+- **Two-Window Evaluation Reads:** `evaluateExperimentOutcome()` runs parallel `[preStart, startedAt]` and `[endedAt, postEnd]` rollup-backed history queries so multi-hour, multi-room runs never lose baseline/post-settle samples to middle-window downsampling.
+
 ---
 
 ## 4. Deployment, Backfill & Verification Runbook
@@ -113,7 +123,10 @@ Firestore automatically indexes every field—including nested map fields—up t
 # Rollup encode/decode, 7d/30d parity, O(days) read count, and backfill helpers
 npm --prefix functions run verify:rollups
 
-# Full backend suite (typecheck, build, and all 7 verification scripts)
+# Experiments concurrency, two-window evaluation, and steady-state read-count checks
+npm --prefix functions run verify:experiments
+
+# Full backend suite (typecheck, build, and all 8 verification scripts)
 npm --prefix functions test
 
 # Web dashboard offline checks (includes ?refresh=1 URL builder and caching checks)
@@ -149,3 +162,4 @@ In our initial 30-day live backfill, `backfill:rollups` condensed **486** raw `r
 - **`Cache-Control` Header Precedence in `sendJson()`:** [`functions/src/api/http.ts`](../functions/src/api/http.ts) sets `Cache-Control: no-store` only if a `Cache-Control` header has not already been set on `res`, allowing authenticated `/api/*` routes in [`dashboard.ts`](../functions/src/api/dashboard.ts) to enforce `Cache-Control: private, no-store`.
 - **Explicit `"[DEFAULT]"` App Check in `getDb()` (`firebase-functions` v7):** In `firebase-functions` v7, `onDocumentCreated` triggers (such as `syncOutdoorOnReading`) deserialize the Firestore snapshot before running the handler by creating a named Firebase Admin app (`"__FIREBASE_FUNCTIONS_SDK__"`). Checking `getApps().length === 0` would mistakenly skip `initializeApp()`, causing `getFirestore()` to throw `Error: The default Firebase app does not exist`. [`getDb()`](../functions/src/services/firestore/db.ts) (and our Admin CLI scripts) explicitly look for `app.name === "[DEFAULT]"` instead.
 - **Single-Invoke `db.getAll()` vs. Range Queries:** When `device_id` is specified (the standard dashboard chart path), `readIndoorReadingsFromRollups()` fetches exact document references via `db.getAll(...)` for `O(days)` reads. When `device_id` is omitted (fleet-wide MCP queries), it runs a single range query on `daily_rollups.date`.
+- **CAS-Guarded Self-Healing on `house_playbook/pending_evaluations`:** When `finalizeDuePendingExperiments()` cleans up stale or drifted entries in `house_playbook/pending_evaluations`, its transaction verifies that each entry still matches the pre-transaction snapshot value (`latestParsed.pending[id] === parsedIndex.pending[id]`) before deleting or updating it, ensuring concurrent dismissals are never resurrected and concurrent reschedules are never wiped.

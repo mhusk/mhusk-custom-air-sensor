@@ -184,6 +184,7 @@ npm --prefix functions run verify:api
 npm --prefix functions run verify:outdoor
 npm --prefix functions run verify:release
 npm --prefix functions run verify:rollups
+npm --prefix functions run verify:experiments
 
 # Backfill UTC-day rollups from existing raw readings (dry-run or live)
 npm --prefix functions run backfill:rollups -- --days 30 --dry-run
