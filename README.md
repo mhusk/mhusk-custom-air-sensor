@@ -150,6 +150,7 @@ Each guide in `docs/` explains how the underlying technology works, walks throug
 11. [**`docs/11-outdoor-weather-and-aqi.md`**](./docs/11-outdoor-weather-and-aqi.md) — Keyless Open-Meteo outdoor weather & US EPA AQI sync on incoming sensor readings, private `site_configs/home` location setup, indoor-vs-outdoor deltas, dashed chart overlays, and `get_outdoor_air_quality` MCP integration.
 12. [**`docs/12-showcase-and-hype-video.md`**](./docs/12-showcase-and-hype-video.md) — Hardware & UI shot list, EXIF/GPS-stripping media pipeline (`scripts/prepare_media.sh`), and 5-scene Google Flow (Veo) hype video storyboard & copy-paste prompt pack.
 13. [**`docs/13-firestore-read-optimization-and-rollups.md`**](./docs/13-firestore-read-optimization-and-rollups.md) — Cutting Firestore reads by >99% using UTC-day `daily_rollups` / `outdoor_daily_rollups`, unindexed `fieldOverrides`, multi-layer browser & Cloud Function caching, and historical backfill.
+14. [**`docs/15-fleet-hardware-and-bom.md`**](./docs/15-fleet-hardware-and-bom.md) — Three-node fleet mix and the buy list for nodes 2 and 3 (Guide 14 is reserved for the later multi-room write-up).
 
 ---
 
