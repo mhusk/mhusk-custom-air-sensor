@@ -24,6 +24,7 @@ sys.path.insert(0, FIRMWARE_DIR)
 import aqi  # noqa: E402
 import firestore_client  # noqa: E402
 import ota_updater  # noqa: E402
+import wifi_portal  # noqa: E402
 
 
 def load_toml_settings(path):
@@ -325,7 +326,7 @@ def run_remote_config_tests():
     # 7. Verify firmware/boot.py, firmware/code.py, and firmware/app.py compile cleanly
     import py_compile
 
-    for filename in ("boot.py", "code.py", "app.py"):
+    for filename in ("boot.py", "code.py", "app.py", "wifi_portal.py"):
         py_compile.compile(os.path.join(FIRMWARE_DIR, filename), doraise=True)
 
     print("[PASS] Remote config decoding, clamping, reboot gating, and syntax tests passed.")
@@ -1183,6 +1184,143 @@ def run_hardening_tests():
     print("[PASS] Firmware hardening tests passed (timeouts, TLS close order, monotonic_ns, slug/NaN/CRC guards).")
 
 
+def run_wifi_portal_phase1_tests():
+    """Verify multi-SSID override store, priority fallback, and WPA2 setup AP derivation."""
+    import tempfile
+    import types
+
+    # 1. Setup AP SSID truncation (<=32 UTF-8 bytes) and WPA2 password checks
+    assert wifi_portal.build_setup_ap_ssid("feather-s3-01") == "AirSensor-feather-s3-01"
+    long_ssid = wifi_portal.build_setup_ap_ssid("very-long-room-sensor-device-identifier")
+    assert len(long_ssid.encode("utf-8")) <= 32
+    assert long_ssid.startswith("AirSensor-")
+    assert wifi_portal.build_setup_ap_ssid("") == "AirSensor-node"
+
+    assert wifi_portal.is_valid_wpa2_password("12345678") is True
+    assert wifi_portal.is_valid_wpa2_password("short") is False
+    assert wifi_portal.is_valid_wpa2_password("a" * 64) is False
+    assert wifi_portal.is_valid_wpa2_password("bad\npass!") is False
+
+    # 2. Deterministic derived passphrase + explicit override
+    ap_ssid, derived_pw = wifi_portal.derive_setup_ap_credentials(
+        "feather-s3-01", "sample-dev-cred"
+    )
+    assert ap_ssid == "AirSensor-feather-s3-01"
+    assert len(derived_pw) == 12
+    assert wifi_portal.is_valid_wpa2_password(derived_pw)
+    for ambiguous in ("0", "O", "1", "I", "L"):
+        assert ambiguous not in derived_pw
+    # Deterministic across calls, differs across devices
+    assert wifi_portal.derive_setup_ap_credentials(
+        "feather-s3-01", "sample-dev-cred"
+    ) == (ap_ssid, derived_pw)
+    _, other_pw = wifi_portal.derive_setup_ap_credentials(
+        "feather-s3-02", "sample-dev-cred"
+    )
+    assert other_pw != derived_pw
+
+    # Explicit WIFI_SETUP_PASSWORD overrides derived passphrase
+    assert wifi_portal.derive_setup_ap_credentials(
+        "feather-s3-01", "sample-dev-cred", explicit_password="CustomSetupPass!"
+    ) == ("AirSensor-feather-s3-01", "CustomSetupPass!")
+
+    try:
+        wifi_portal.derive_setup_ap_credentials(
+            "feather-s3-01", "sample-dev-cred", explicit_password="tiny"
+        )
+        raise AssertionError("Expected ValueError for short explicit_password")
+    except ValueError:
+        pass
+
+    # 3. Multi-SSID atomic persistence, 5-network cap, dedup, and corrupt-JSON .bak recovery
+    with tempfile.TemporaryDirectory() as tmpdir:
+        assert wifi_portal.load_saved_networks(tmpdir) == []
+
+        for idx in range(6):
+            wifi_portal.save_network(f"Net-{idx}", f"passphrase-{idx}", root_dir=tmpdir)
+
+        saved = wifi_portal.load_saved_networks(tmpdir)
+        assert [entry["ssid"] for entry in saved] == [
+            "Net-5",
+            "Net-4",
+            "Net-3",
+            "Net-2",
+            "Net-1",
+        ]
+
+        # Re-saving Net-2 promotes it to index 0 without duplicating
+        wifi_portal.save_network("Net-2", "updated-pass-2", root_dir=tmpdir)
+        saved = wifi_portal.load_saved_networks(tmpdir)
+        assert [entry["ssid"] for entry in saved] == [
+            "Net-2",
+            "Net-5",
+            "Net-4",
+            "Net-3",
+            "Net-1",
+        ]
+        assert saved[0]["password"] == "updated-pass-2"
+
+        # Corrupt live file falls back cleanly to .bak
+        live_path = os.path.join(tmpdir, wifi_portal.WIFI_OVERRIDE_FILENAME)
+        with open(live_path, "w", encoding="utf-8") as fh:
+            fh.write("{corrupt-json")
+        recovered = wifi_portal.load_saved_networks(tmpdir)
+        assert [entry["ssid"] for entry in recovered] == [
+            "Net-5",
+            "Net-4",
+            "Net-3",
+            "Net-2",
+            "Net-1",
+        ]
+
+        # Restoring valid override and checking build_wifi_candidates() fallback ordering
+        wifi_portal.save_network("HomeWiFi", "wrong-typed-pass", root_dir=tmpdir)
+        candidates = wifi_portal.build_wifi_candidates(
+            "HomeWiFi", "original-toml-pass", root_dir=tmpdir
+        )
+        # Same SSID with different password from settings.toml is kept as final fallback!
+        assert candidates[0] == ("HomeWiFi", "wrong-typed-pass")
+        assert candidates[-1] == ("HomeWiFi", "original-toml-pass")
+
+    # 4. Credential validation guards & 2.4 GHz scan deduplication
+    for bad_ssid, bad_pw in (
+        ("", "validpass1"),
+        ("x" * 33, "validpass1"),
+        ("Bad\nSSID", "validpass1"),
+        ("GoodSSID", "short"),
+        ("GoodSSID", "p" * 64),
+    ):
+        try:
+            wifi_portal.validate_wifi_credentials(bad_ssid, bad_pw)
+            raise AssertionError(f"Expected ValueError for {(bad_ssid, bad_pw)!r}")
+        except ValueError:
+            pass
+    assert wifi_portal.validate_wifi_credentials("GuestOpen", "") == ("GuestOpen", "")
+
+    class _FakeRadio:
+        def __init__(self):
+            self.stopped = False
+
+        def start_scanning_networks(self):
+            return [
+                types.SimpleNamespace(ssid="MeshNet", rssi=-74, channel=6),
+                types.SimpleNamespace(ssid="", rssi=-40, channel=1),
+                types.SimpleNamespace(ssid="MeshNet", rssi=-52, channel=11),
+                types.SimpleNamespace(ssid="Strongest", rssi=-38, channel=1),
+            ]
+
+        def stop_scanning_networks(self):
+            self.stopped = True
+
+    fake_radio = _FakeRadio()
+    scanned = wifi_portal.scan_24ghz_networks(fake_radio)
+    assert fake_radio.stopped is True
+    assert [item["ssid"] for item in scanned] == ["Strongest", "MeshNet"]
+    assert scanned[1]["rssi"] == -52
+
+    print("[PASS] Wi-Fi multi-SSID store & WPA2 passphrase derivation tests passed.")
+
+
 def run_live_fetch_config(settings_path):
     """Sign in as the sensor device and fetch/normalize live `device_configs/{device_id}`."""
     if not os.path.exists(settings_path):
@@ -1339,6 +1477,7 @@ def main():
     run_bootloader_tests()
     run_ota_updater_tests()
     run_hardening_tests()
+    run_wifi_portal_phase1_tests()
 
     if args.fetch_config:
         run_live_fetch_config(args.settings)

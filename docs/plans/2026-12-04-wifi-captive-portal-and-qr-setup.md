@@ -1,7 +1,7 @@
 # Implementation Plan: Wireless Wi-Fi Switching (WPA2 SoftAP Captive Portal, QR Stickers & Dashboard Trigger)
 
 - **Date:** 2026-12-04
-- **Status:** Draft
+- **Status:** In Progress
 - **Scope:** `firmware/` (`wifi_portal.py`, `app.py`, `firestore_client.py`, `settings.toml.example`), `scripts/` (`generate_wifi_qr.py`, `test_firmware_local.py`, `verify_web_dashboard.mjs`), `functions/` (`publishRelease.ts`, `verifyRelease.ts`, `deviceConfigs.ts`, `types.ts`, `routes/devices.ts`, `verifyApi.ts`), `web/` (`index.html`, `api.js`, `app.js`, `styles.css`), `.gitignore`, `docs/16-wifi-provisioning-and-qr-setup.md`, `README.md`, and `IMPLEMENTATION_PLAN.md`
 
 ## Goal
@@ -22,7 +22,7 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 
 ### Phase 0: Baseline Verification
 **Changes:**
-- [ ] Confirm a clean, passing baseline across secret hygiene, firmware unit tests, backend TypeScript suites, and web dashboard checks before modifying any code.
+- [x] Confirm a clean, passing baseline across secret hygiene, firmware unit tests, backend TypeScript suites, and web dashboard checks before modifying any code.
 
 **Validation Gate 0:**
 - Command / check: `./scripts/check-secrets.sh && python3 scripts/test_firmware_local.py && npm --prefix functions test && node scripts/verify_web_dashboard.mjs`
@@ -33,12 +33,12 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 
 ### Phase 1: Multi-SSID Store & WPA2 Passphrase Derivation
 **Changes:**
-- [ ] **Multi-SSID Credential Store & AP Passphrase Derivation (`firmware/wifi_portal.py`):**
+- [x] **Multi-SSID Credential Store & AP Passphrase Derivation (`firmware/wifi_portal.py`):**
   - Implement `/wifi_override.json` atomic load/save/dedup storing an ordered list of up to 5 `{ssid, password}` entries (`.tmp` → `os.rename()` + `os.sync()`, with `settings.toml` always appended as the final fallback and automatic self-recovery on corrupt/partial JSON).
   - Implement `derive_setup_ap_credentials(device_id, device_password, explicit_password=None)` producing SSID `AirSensor-<device_id>` (clamped to <=32 UTF-8 bytes) and using explicit `WIFI_SETUP_PASSWORD` when valid (8–63 printable ASCII chars) or a deterministic 12-character unambiguous Base32 passphrase from `SHA-256("air-sensor-ap:" + SENSOR_DEVICE_ID + ":" + FIREBASE_DEVICE_PASSWORD)`.
-- [ ] **Multi-SSID Connection Loop (`firmware/app.py`):**
+- [x] **Multi-SSID Connection Loop (`firmware/app.py`):**
   - Upgrade `ensure_wifi()` to try known networks in priority order (scanning visible 2.4 GHz SSIDs first to skip out-of-range networks quickly, while retaining direct-connect fallback for hidden SSIDs).
-- [ ] **Template, Gitignore & Unit Tests (`firmware/settings.toml.example`, `.gitignore`, `scripts/test_firmware_local.py`):**
+- [x] **Template, Gitignore & Unit Tests (`firmware/settings.toml.example`, `.gitignore`, `scripts/test_firmware_local.py`):**
   - Document optional `WIFI_SETUP_PASSWORD` in `firmware/settings.toml.example`.
   - Add `wifi_override.json` (and `wifi_override.json.tmp`) to `.gitignore`.
   - Add offline unit tests covering atomic save/load, 5-network FIFO/dedup cap, `settings.toml` fallback ordering, corrupt-JSON recovery, and deterministic passphrase derivation.

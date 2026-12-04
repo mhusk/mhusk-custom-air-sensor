@@ -9,6 +9,12 @@
 CIRCUITPY_WIFI_SSID = "your-2.4ghz-wifi-ssid"
 CIRCUITPY_WIFI_PASSWORD = "your-wifi-password"
 
+# Optional: override the deterministic 12-char WPA2 passphrase used when the
+# device enters Wi-Fi Setup Mode (`AirSensor-<SENSOR_DEVICE_ID>`). When omitted,
+# firmware and `scripts/generate_wifi_qr.py` derive the exact same passphrase
+# from SENSOR_DEVICE_ID + FIREBASE_DEVICE_PASSWORD.
+# WIFI_SETUP_PASSWORD = "your-8-to-63-char-setup-passphrase"
+
 # 2. Firebase Project & Dedicated Device Account (Firebase Auth Email/Password)
 FIREBASE_PROJECT_ID = "your-firebase-project-id"
 FIREBASE_WEB_API_KEY = "your-firebase-web-api-key"

@@ -405,7 +405,7 @@ To keep every change easy to understand, debug, and learn from, every step in th
 - **Status**: `[ ] Planned` — Tracked in detail in [docs/plans/2026-11-27-multi-room-energy-experiments.md](docs/plans/2026-11-27-multi-room-energy-experiments.md) (Phases 4–7).
 
 #### Step 30: Wireless Wi-Fi Switching (WPA2 SoftAP Captive Portal, QR Stickers & Dashboard Trigger)
-- **Status**: `[ ] Planned (Draft)` — Tracked in detail in [docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md](docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md).
+- **Status**: `[ ] In Progress (Phases 0–1 complete; Phases 2–6 remaining)` — Tracked in detail in [docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md](docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md).
 - **Goal**: Allow wireless Wi-Fi network switching from an iPhone or laptop browser without USB cables or a dedicated mobile app via a temporary WPA2 SoftAP captive portal, local multi-SSID fallback (`/wifi_override.json`), printable underside-of-case QR stickers, and an on-demand Web Dashboard trigger.
 - **Planned Deliverables**: `firmware/wifi_portal.py`, `firmware/app.py`, `firmware/firestore_client.py`, `firmware/settings.toml.example`, `scripts/generate_wifi_qr.py`, `functions/src/scripts/publishRelease.ts`, `functions/src/services/firestore/deviceConfigs.ts`, `functions/src/api/routes/devices.ts`, `web/` Device Settings drawer trigger, `docs/16-wifi-provisioning-and-qr-setup.md`, and matching offline/cloud verification tests.
 

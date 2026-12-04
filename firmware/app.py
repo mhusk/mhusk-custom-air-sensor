@@ -41,6 +41,7 @@ from watchdog import WatchDogMode
 import aqi
 import firestore_client
 import ota_updater
+import wifi_portal
 from firestore_client import FirestoreClient, FirestoreError
 
 # Firmware & hardware constants
@@ -295,6 +296,21 @@ def load_config():
     config["SENSOR_DEVICE_ID"] = device_id
     config["SENSOR_LOCATION"] = location
     config["SENSOR_INTERVAL_SECONDS"] = interval_seconds
+
+    raw_setup_pw = os.getenv("WIFI_SETUP_PASSWORD")
+    if raw_setup_pw is not None and str(raw_setup_pw).strip() != "":
+        setup_pw = str(raw_setup_pw).strip()
+        if wifi_portal.is_valid_wpa2_password(setup_pw):
+            config["WIFI_SETUP_PASSWORD"] = setup_pw
+        else:
+            print(
+                "[Config WARN] Ignoring invalid WIFI_SETUP_PASSWORD "
+                "(must be 8-63 printable ASCII chars); using derived passphrase."
+            )
+            config["WIFI_SETUP_PASSWORD"] = None
+    else:
+        config["WIFI_SETUP_PASSWORD"] = None
+
     return config
 
 
@@ -449,19 +465,44 @@ def read_sensors(scd4x, pm25):
     }
 
 
-def ensure_wifi(ssid, password):
+def ensure_wifi(ssid, password, root_dir="/"):
     """Ensure the ESP32-S3 is connected to 2.4GHz Wi-Fi with an IPv4 address."""
     feed_watchdog()
     if wifi.radio.connected and wifi.radio.ipv4_address is not None:
         return wifi.radio.ipv4_address
 
-    print("[Wi-Fi] Connecting to 2.4GHz network...")
-    wifi.radio.connect(ssid, password)
-    feed_watchdog()
-    if not wifi.radio.connected or wifi.radio.ipv4_address is None:
-        raise OSError("Wi-Fi connected without an IPv4 address")
-    print("[Wi-Fi] Connected (IP: {})".format(wifi.radio.ipv4_address))
-    return wifi.radio.ipv4_address
+    candidates = wifi_portal.build_wifi_candidates(ssid, password, root_dir=root_dir)
+    if len(candidates) > 1:
+        try:
+            visible = wifi_portal.scan_24ghz_networks(
+                wifi.radio, feed_watchdog_fn=feed_watchdog
+            )
+            visible_ssids = set(item["ssid"] for item in visible)
+            if visible_ssids:
+                prioritized = [c for c in candidates if c[0] in visible_ssids]
+                hidden_or_other = [c for c in candidates if c[0] not in visible_ssids]
+                candidates = prioritized + hidden_or_other
+        except Exception as scan_err:
+            print("[Wi-Fi WARN] Pre-connect scan failed: {}".format(scan_err))
+
+    last_err = None
+    for cand_ssid, cand_password in candidates:
+        feed_watchdog()
+        print("[Wi-Fi] Connecting to 2.4GHz network '{}'...".format(cand_ssid))
+        try:
+            wifi.radio.connect(cand_ssid, cand_password)
+            feed_watchdog()
+            if wifi.radio.connected and wifi.radio.ipv4_address is not None:
+                print("[Wi-Fi] Connected (IP: {})".format(wifi.radio.ipv4_address))
+                return wifi.radio.ipv4_address
+            last_err = OSError("Wi-Fi connected without an IPv4 address")
+        except Exception as err:
+            last_err = err
+            print("[Wi-Fi WARN] Failed connecting to '{}': {}".format(cand_ssid, err))
+
+    if last_err is not None:
+        raise last_err
+    raise OSError("No Wi-Fi credentials configured")
 
 
 def _build_google_ssl_context():

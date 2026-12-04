@@ -4,6 +4,12 @@
 # CircuitPython real device credentials (Wi-Fi + Firebase Auth)
 firmware/settings.toml
 settings.toml
+wifi_override.json
+wifi_override.json.tmp
+wifi_override.json.bak
+firmware/wifi_override.json
+firmware/wifi_override.json.tmp
+firmware/wifi_override.json.bak
 
 # Firebase project alias mapping (contains real GCP/Firebase project ID)
 .firebaserc
