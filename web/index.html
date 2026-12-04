@@ -493,16 +493,41 @@
 
       <section class="danger-zone" aria-labelledby="device-actions-heading">
         <h2 id="device-actions-heading" class="danger-zone__title">Remote Device Control</h2>
-        <p class="danger-zone__copy">
-          Stamps a one-shot <code>reboot_requested_at</code> timestamp in Firestore. The sensor will
-          cleanly restart once on its next check-in (zero flash writes).
-        </p>
-        <p id="settings-last-reboot" class="danger-zone__meta"></p>
-        <button type="button" id="open-reboot-confirm-btn" class="btn btn--danger-outline">
-          Request Remote Reboot
-        </button>
+        <div class="danger-zone__group">
+          <h3 class="danger-zone__subtitle">Wireless Wi-Fi Setup</h3>
+          <p class="danger-zone__copy">
+            Stamps a one-shot <code>wifi_setup_requested_at</code> timestamp so the sensor opens its
+            temporary WPA2 setup network (<code>AirSensor-&lt;device&gt;</code>) on its next
+            check-in. Wi-Fi passwords stay local and never touch Firestore.
+          </p>
+          <p id="settings-last-wifi-setup" class="danger-zone__meta"></p>
+          <button type="button" id="open-wifi-setup-confirm-btn" class="btn btn--secondary">
+            Change Wi-Fi Network
+          </button>
+        </div>
+
+        <div class="danger-zone__group danger-zone__divider">
+          <p class="danger-zone__copy">
+            Stamps a one-shot <code>reboot_requested_at</code> timestamp in Firestore. The sensor will
+            cleanly restart once on its next check-in (zero flash writes).
+          </p>
+          <p id="settings-last-reboot" class="danger-zone__meta"></p>
+          <button type="button" id="open-reboot-confirm-btn" class="btn btn--danger-outline">
+            Request Remote Reboot
+          </button>
+        </div>
       </section>
     </div>
+  </dialog>
+
+  <!-- Wi-Fi Setup Mode Confirmation Modal (native modal <dialog>) -->
+  <dialog id="wifi-setup-dialog" class="confirm-dialog" aria-labelledby="wifi-setup-dialog-title">
+    <h1 id="wifi-setup-dialog-title" class="confirm-dialog__title">Start Wi-Fi Setup Mode?</h1>
+    <p id="wifi-setup-dialog-body" class="confirm-dialog__body"></p>
+    <form method="dialog" class="confirm-dialog__actions">
+      <button type="submit" value="cancel" class="btn btn--secondary" autofocus>Cancel</button>
+      <button type="submit" value="wifi-setup" class="btn btn--primary">Start Wi-Fi Setup Mode</button>
+    </form>
   </dialog>
 
   <!-- Reboot Confirmation Modal (native modal <dialog>) -->

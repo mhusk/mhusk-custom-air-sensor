@@ -578,6 +578,7 @@ def main(on_healthy=None):
     client = None
     last_ntp_sync_ms = None
     boot_epoch = None
+    last_handled_wifi_setup_epoch = None
     applied_scd40_offset = None
     applied_scd40_altitude = None
     consecutive_network_errors = 0
@@ -714,7 +715,7 @@ def main(on_healthy=None):
                 now_epoch = firestore_client.parse_utc_timestamp_epoch(
                     firestore_client.format_utc_timestamp(time.localtime())
                 )
-                if firestore_client.should_trigger_reboot(
+                if firestore_client.should_trigger_one_shot(
                     active_config["reboot_requested_at"],
                     boot_epoch,
                     now_epoch,
@@ -728,6 +729,64 @@ def main(on_healthy=None):
                     led.off()
                     time.sleep(0.5)
                     microcontroller.reset()
+
+                # 4a2. Check one-shot remote Wi-Fi setup mode command
+                wifi_setup_ref_epoch = boot_epoch
+                if (
+                    last_handled_wifi_setup_epoch is not None
+                    and (
+                        wifi_setup_ref_epoch is None
+                        or last_handled_wifi_setup_epoch > wifi_setup_ref_epoch
+                    )
+                ):
+                    wifi_setup_ref_epoch = last_handled_wifi_setup_epoch
+
+                if firestore_client.should_trigger_one_shot(
+                    active_config.get("wifi_setup_requested_at"),
+                    wifi_setup_ref_epoch,
+                    now_epoch,
+                    REBOOT_REQUEST_MAX_AGE_SECONDS,
+                ):
+                    last_handled_wifi_setup_epoch = firestore_client.parse_utc_timestamp_epoch(
+                        active_config["wifi_setup_requested_at"]
+                    )
+                    if ota_updater.is_fs_readonly():
+                        print(
+                            "[Config WARN] Remote Wi-Fi setup skipped in USB read-only mode."
+                        )
+                    else:
+                        if pool is not None and hasattr(
+                            adafruit_connection_manager, "connection_manager_close_all"
+                        ):
+                            try:
+                                adafruit_connection_manager.connection_manager_close_all(
+                                    pool
+                                )
+                            except Exception:
+                                pass
+                        pool = None
+                        client = None
+                        ap_ssid, ap_password = wifi_portal.derive_setup_ap_credentials(
+                            device_id,
+                            config["FIREBASE_DEVICE_PASSWORD"],
+                            config.get("WIFI_SETUP_PASSWORD"),
+                        )
+                        print(
+                            "[Config] Remote Wi-Fi setup requested ({}); entering WPA2 setup portal (SSID: {})...".format(
+                                active_config["wifi_setup_requested_at"], ap_ssid
+                            )
+                        )
+                        wifi_portal.run_portal(
+                            device_id=device_id,
+                            ap_ssid=ap_ssid,
+                            ap_password=ap_password,
+                            timeout_seconds=WIFI_PORTAL_TIMEOUT_SECONDS,
+                            led=led,
+                            feed_watchdog_fn=feed_watchdog,
+                        )
+                        consecutive_wifi_failures = 0
+                        consecutive_network_errors = 0
+                        continue
 
                 # 4b. Apply LED preference & SCD-40 RAM calibration (only when changed)
                 led.set_enabled(active_config["led_enabled"])

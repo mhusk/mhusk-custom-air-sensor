@@ -152,6 +152,8 @@ await runCheck("index.html meets modern web guidance semantics and accessibility
   assert.match(html, /Learned House Playbook/);
   assert.match(html, /class="fleet-table playbook-table"/);
   assert.match(html, /<dialog\s+id="past-log-dialog"[^>]*closedby="any"/);
+  assert.match(html, /id="open-wifi-setup-confirm-btn"/);
+  assert.match(html, /<dialog\s+id="wifi-setup-dialog"/);
 });
 
 await runCheck("firebase.json configures Hosting public=web and 2nd Gen API rewrites", () => {
@@ -211,6 +213,10 @@ await runCheck("app.js implements 5m chartsCache, lazy Fleet loading, and target
   assert.match(appJs, /data-experiment-stop/);
   assert.match(appJs, /status:\s*"dismissed"/);
   assert.match(appJs, /CLIENT_CACHE_TTL_MS/);
+  assert.match(appJs, /triggerDeviceWifiSetup/);
+  assert.match(appJs, /wifiSetupDialog/);
+  const apiJs = fs.readFileSync(path.join(repoRoot, "web/api.js"), "utf8");
+  assert.match(apiJs, /\/wifi-setup/);
 });
 
 await runCheck("api.js builds experiment and playbook paths with refresh=1 bypass", () => {

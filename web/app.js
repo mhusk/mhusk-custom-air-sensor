@@ -24,6 +24,7 @@ import {
   saveSiteLocationConfig,
   setDeviceTargetFirmware,
   triggerDeviceReboot,
+  triggerDeviceWifiSetup,
   triggerFleetRollout,
   triggerOutdoorRefresh,
   updateExperiment,
@@ -148,7 +149,12 @@ const els = {
   cfgLedEnabled: document.getElementById("cfg-led-enabled"),
   settingsLastReboot: document.getElementById("settings-last-reboot"),
   openRebootConfirmBtn: document.getElementById("open-reboot-confirm-btn"),
+  settingsLastWifiSetup: document.getElementById("settings-last-wifi-setup"),
+  openWifiSetupConfirmBtn: document.getElementById("open-wifi-setup-confirm-btn"),
   intervalPresets: Array.from(document.querySelectorAll("[data-interval]")),
+
+  wifiSetupDialog: document.getElementById("wifi-setup-dialog"),
+  wifiSetupDialogBody: document.getElementById("wifi-setup-dialog-body"),
 
   rebootDialog: document.getElementById("reboot-dialog"),
   rebootDialogBody: document.getElementById("reboot-dialog-body"),
@@ -266,6 +272,7 @@ function installDialogEnhancements() {
   // Route native cancel (Esc / closedby light-dismiss) through exit animation fallback
   for (const dialog of [
     els.settingsDialog,
+    els.wifiSetupDialog,
     els.rebootDialog,
     els.rolloutDialog,
     els.siteDialog,
@@ -1780,6 +1787,10 @@ function renderSettingsSyncBox(item) {
 
   els.settingsSyncBox.append(row1, row2);
 
+  els.settingsLastWifiSetup.textContent = desired?.wifi_setup_requested_at
+    ? `Last Wi-Fi setup requested: ${formatLocalTimestamp(desired.wifi_setup_requested_at)}`
+    : "No wireless Wi-Fi setup has been requested yet.";
+
   els.settingsLastReboot.textContent = desired?.reboot_requested_at
     ? `Last remote reboot requested: ${formatLocalTimestamp(desired.reboot_requested_at)}`
     : "No remote reboot has been requested yet.";
@@ -1863,6 +1874,41 @@ async function handleSettingsSubmit(event) {
   } finally {
     els.settingsSaveBtn.disabled = false;
     els.settingsSaveBtn.textContent = "Save Settings";
+  }
+}
+
+async function executeRemoteWifiSetup() {
+  if (!state.editingDeviceId) return;
+
+  els.openWifiSetupConfirmBtn.disabled = true;
+  els.settingsError.hidden = true;
+  els.settingsSuccess.hidden = true;
+
+  try {
+    const result = await triggerDeviceWifiSetup(state.editingDeviceId);
+    const ver = result.config?.config_version;
+    const apSsid = `AirSensor-${state.editingDeviceId}`;
+    els.settingsSuccess.textContent = `Wi-Fi Setup Mode queued (config v${ver}). On its next check-in, the LED will pulse purple—scan the case QR sticker or join ${apSsid} and open http://192.168.4.1/.`;
+    els.settingsSuccess.hidden = false;
+
+    await refreshOverviewOnly({ forceRefresh: true, silentBanner: true });
+    const updatedItem = state.overview?.devices?.find(
+      (d) => d.device.device_id === state.editingDeviceId
+    );
+    if (updatedItem) {
+      renderSettingsSyncBox(updatedItem);
+    }
+    showBanner(`Wi-Fi Setup Mode queued for ${state.editingDeviceId} (${apSsid}).`, "warn");
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    els.settingsError.textContent =
+      err instanceof Error ? err.message : "Failed to request Wi-Fi Setup Mode.";
+    els.settingsError.hidden = false;
+  } finally {
+    els.openWifiSetupConfirmBtn.disabled = false;
   }
 }
 
@@ -2007,6 +2053,7 @@ function handleSessionExpired() {
   state.chartsAbortController = null;
   state.session = null;
   if (els.rolloutDialog.open) els.rolloutDialog.close("");
+  if (els.wifiSetupDialog.open) els.wifiSetupDialog.close("");
   if (els.rebootDialog.open) els.rebootDialog.close("");
   if (els.settingsDialog.open) els.settingsDialog.close("");
   if (els.siteDialog.open) els.siteDialog.close("");
@@ -3254,6 +3301,22 @@ for (const chip of els.intervalPresets) {
     els.cfgInterval.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+els.openWifiSetupConfirmBtn.addEventListener("click", () => {
+  if (!state.editingDeviceId) return;
+  const apSsid = `AirSensor-${state.editingDeviceId}`;
+  els.wifiSetupDialogBody.textContent = `Queue Wi-Fi Setup Mode for ${state.editingDeviceId}? On its next check-in (when on wall power), the sensor will broadcast ${apSsid} for ~8 minutes and pulse purple. Scan the QR sticker on the bottom of the case with your phone Camera, pick your new 2.4 GHz Wi-Fi network, and save.`;
+  els.wifiSetupDialog.showModal();
+});
+
+els.wifiSetupDialog.addEventListener("close", () => {
+  const choice = els.wifiSetupDialog.returnValue;
+  // Reset returnValue immediately so Esc/subsequent closes cannot inherit a stale choice.
+  els.wifiSetupDialog.returnValue = "";
+  if (choice === "wifi-setup") {
+    executeRemoteWifiSetup();
+  }
+});
 
 els.openRebootConfirmBtn.addEventListener("click", () => {
   if (!state.editingDeviceId) return;

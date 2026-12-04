@@ -259,6 +259,7 @@ def run_remote_config_tests():
         "led_enabled": True,
         "config_version": 0,
         "reboot_requested_at": None,
+        "wifi_setup_requested_at": None,
         "target_firmware_version": None,
     }
 
@@ -290,6 +291,17 @@ def run_remote_config_tests():
     assert safe["led_enabled"] is True
     assert safe["config_version"] == 1
     assert safe["reboot_requested_at"] is None
+    assert safe["wifi_setup_requested_at"] is None
+
+    # 4b. wifi_setup_requested_at normalization
+    with_wifi_setup = firestore_client.normalize_device_config(
+        {
+            "location": "living-room",
+            "wifi_setup_requested_at": "2026-12-04T12:00:00Z",
+        },
+        defaults,
+    )
+    assert with_wifi_setup["wifi_setup_requested_at"] == "2026-12-04T12:00:00Z"
 
     # 5. Pure-Python RFC 3339 UTC parser matches Unix epoch exactly (including leap years)
     assert firestore_client.parse_utc_timestamp_epoch("1970-01-01T00:00:00Z") == 0
@@ -321,6 +333,14 @@ def run_remote_config_tests():
     assert not firestore_client.should_trigger_reboot(None, boot_epoch, now_epoch)
     assert not firestore_client.should_trigger_reboot(
         "2026-11-24T14:02:00Z", None, now_epoch
+    )
+
+    # 6b. Shared should_trigger_one_shot prevents repeat portal loops after timeout
+    wifi_req = "2026-11-24T14:03:00Z"
+    assert firestore_client.should_trigger_one_shot(wifi_req, boot_epoch, now_epoch)
+    handled_epoch = firestore_client.parse_utc_timestamp_epoch(wifi_req)
+    assert not firestore_client.should_trigger_one_shot(
+        wifi_req, handled_epoch, now_epoch
     )
 
     # 7. Verify firmware/boot.py, firmware/code.py, and firmware/app.py compile cleanly

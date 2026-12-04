@@ -26,6 +26,7 @@ export {
   getDeviceConfig,
   listDeviceConfigs,
   requestDeviceReboot,
+  requestDeviceWifiSetup,
   setDeviceTargetFirmwareVersion,
   updateDeviceConfig,
 } from "./firestore/deviceConfigs.js";

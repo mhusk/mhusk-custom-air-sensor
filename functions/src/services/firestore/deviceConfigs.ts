@@ -35,6 +35,10 @@ function mapDeviceConfigData(docId: string, data: DocumentData): DeviceConfig {
     data.reboot_requested_at !== undefined && data.reboot_requested_at !== null
       ? normalizeTimestampToDate(data.reboot_requested_at).toISOString()
       : null;
+  const wifiSetupRequestedAt =
+    data.wifi_setup_requested_at !== undefined && data.wifi_setup_requested_at !== null
+      ? normalizeTimestampToDate(data.wifi_setup_requested_at).toISOString()
+      : null;
   const targetFirmwareVersion =
     typeof data.target_firmware_version === "string" &&
     data.target_firmware_version.trim().length > 0
@@ -50,6 +54,7 @@ function mapDeviceConfigData(docId: string, data: DocumentData): DeviceConfig {
     led_enabled: typeof data.led_enabled === "boolean" ? data.led_enabled : true,
     config_version: Math.max(1, Math.trunc(asNumber(data.config_version, 1))),
     reboot_requested_at: rebootRequestedAt,
+    wifi_setup_requested_at: wifiSetupRequestedAt,
     target_firmware_version: targetFirmwareVersion,
     updated_at: updatedAtDate.toISOString(),
     updated_by: asString(data.updated_by, "unknown"),
@@ -117,6 +122,7 @@ export async function updateDeviceConfig(
       led_enabled: Boolean(input.led_enabled),
       config_version: nextVersion,
       reboot_requested_at: existingData?.reboot_requested_at ?? null,
+      wifi_setup_requested_at: existingData?.wifi_setup_requested_at ?? null,
       target_firmware_version: existingData?.target_firmware_version ?? null,
       floor: resolveFloor(input, existingData?.floor),
       updated_at: nowTs,
@@ -136,6 +142,7 @@ async function mutateDeviceConfigWithDefaults(
     nowTs: Timestamp;
   }) => {
     reboot_requested_at: unknown;
+    wifi_setup_requested_at: unknown;
     target_firmware_version: string | null;
   },
   db: Firestore = getDb()
@@ -181,6 +188,7 @@ async function mutateDeviceConfigWithDefaults(
             : true,
       config_version: nextVersion,
       reboot_requested_at: overrides.reboot_requested_at,
+      wifi_setup_requested_at: overrides.wifi_setup_requested_at,
       target_firmware_version: overrides.target_firmware_version,
       floor: parseFloor(cfgData?.floor),
       updated_at: nowTs,
@@ -206,6 +214,31 @@ export async function requestDeviceReboot(
     updatedBy,
     ({ cfgData, nowTs }) => ({
       reboot_requested_at: nowTs,
+      wifi_setup_requested_at: cfgData?.wifi_setup_requested_at ?? null,
+      target_firmware_version:
+        typeof cfgData?.target_firmware_version === "string"
+          ? cfgData.target_firmware_version
+          : null,
+    }),
+    db
+  );
+}
+
+/**
+ * Atomically stamps `wifi_setup_requested_at = now` and increments `config_version`
+ * on `device_configs/{deviceId}` to trigger a one-shot local SoftAP setup portal.
+ */
+export async function requestDeviceWifiSetup(
+  deviceId: string,
+  updatedBy: string,
+  db: Firestore = getDb()
+): Promise<DeviceConfig> {
+  return mutateDeviceConfigWithDefaults(
+    deviceId,
+    updatedBy,
+    ({ cfgData, nowTs }) => ({
+      reboot_requested_at: cfgData?.reboot_requested_at ?? null,
+      wifi_setup_requested_at: nowTs,
       target_firmware_version:
         typeof cfgData?.target_firmware_version === "string"
           ? cfgData.target_firmware_version
@@ -217,7 +250,7 @@ export async function requestDeviceReboot(
 
 /**
  * Atomically sets (or clears when `null`) `target_firmware_version` on `device_configs/{deviceId}`
- * and increments `config_version`, preserving all Layer 1 settings and `reboot_requested_at`.
+ * and increments `config_version`, preserving all Layer 1 settings and one-shot timestamps.
  */
 export async function setDeviceTargetFirmwareVersion(
   deviceId: string,
@@ -234,6 +267,7 @@ export async function setDeviceTargetFirmwareVersion(
     updatedBy,
     ({ cfgData }) => ({
       reboot_requested_at: cfgData?.reboot_requested_at ?? null,
+      wifi_setup_requested_at: cfgData?.wifi_setup_requested_at ?? null,
       target_firmware_version: targetVersion,
     }),
     db

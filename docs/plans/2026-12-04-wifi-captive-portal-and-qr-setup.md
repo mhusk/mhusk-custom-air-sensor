@@ -94,17 +94,19 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 
 ### Phase 4: On-Demand Dashboard "Change Wi-Fi" Trigger (`wifi_setup_requested_at`)
 **Changes:**
-- [ ] **Backend Service & API Route (`functions/src/services/firestore/types.ts`, `functions/src/services/firestore/deviceConfigs.ts`, `functions/src/api/routes/devices.ts`, `functions/src/api/types.ts`, `functions/src/scripts/verifyApi.ts`):**
+- [x] **Backend Service & API Route (`functions/src/services/firestore/types.ts`, `functions/src/services/firestore/deviceConfigs.ts`, `functions/src/api/routes/devices.ts`, `functions/src/api/types.ts`, `functions/src/scripts/verifyApi.ts`):**
   - Add optional `wifi_setup_requested_at: string | null` to `DeviceConfig`.
   - Add `requestDeviceWifiSetup()` using `mutateDeviceConfigWithDefaults()` and preserve `wifi_setup_requested_at` across config, reboot, and target-firmware mutations.
   - Add `POST /api/devices/:deviceId/wifi-setup` route (WorkOS owner-allowlisted, invalidating `overview` cache).
   - Add API unit/integration checks in `functions/src/scripts/verifyApi.ts`.
-- [ ] **Firmware One-Shot Polling (`firmware/firestore_client.py`, `firmware/app.py`, `scripts/test_firmware_local.py`):**
+- [x] **Firmware One-Shot Polling (`firmware/firestore_client.py`, `firmware/app.py`, `scripts/test_firmware_local.py`):**
   - Parse `wifi_setup_requested_at` in `normalize_device_config()`.
   - Extract a shared `should_trigger_one_shot()` helper used by both `reboot_requested_at` and `wifi_setup_requested_at`.
   - Track `last_handled_wifi_setup_req` in RAM (alongside `microcontroller.reset()` on save) so a timed-out portal never loops infinitely on an un-cleared timestamp.
-- [ ] **Web Dashboard UI (`web/index.html`, `web/api.js`, `web/app.js`, `web/styles.css`, `scripts/verify_web_dashboard.mjs`):**
+- [x] **Web Dashboard UI (`web/index.html`, `web/api.js`, `web/app.js`, `web/styles.css`, `scripts/verify_web_dashboard.mjs`):**
   - Add a **Change Wi-Fi Network** button + confirmation `<dialog>` in the Device Settings drawer explaining the 3-step QR-scan setup flow, and add semantics checks in `scripts/verify_web_dashboard.mjs`.
+
+*(Offline Validation Gate 4 passed; live `firebase deploy --only functions,hosting` Cloud Deploy Gate pending user approval.)*
 
 **Validation Gate 4 (Offline + Cloud Deploy Gate):**
 - Command / check:

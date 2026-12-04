@@ -60,6 +60,7 @@ function createMockDashboardService(): {
         led_enabled: true,
         config_version: 1,
         reboot_requested_at: null,
+        wifi_setup_requested_at: null,
         target_firmware_version: null,
         updated_at: "2026-11-24T13:52:00.000Z",
         updated_by: "initial-seed",
@@ -171,6 +172,7 @@ function createMockDashboardService(): {
         led_enabled: input.led_enabled,
         config_version: (existing?.config_version ?? 0) + 1,
         reboot_requested_at: existing?.reboot_requested_at ?? null,
+        wifi_setup_requested_at: existing?.wifi_setup_requested_at ?? null,
         target_firmware_version: existing?.target_firmware_version ?? null,
         floor: input.floor === undefined ? existing?.floor ?? null : input.floor,
         updated_at: new Date().toISOString(),
@@ -191,6 +193,28 @@ function createMockDashboardService(): {
         led_enabled: existing?.led_enabled ?? true,
         config_version: (existing?.config_version ?? 0) + 1,
         reboot_requested_at: nowIso,
+        wifi_setup_requested_at: existing?.wifi_setup_requested_at ?? null,
+        target_firmware_version: existing?.target_firmware_version ?? null,
+        floor: existing?.floor ?? null,
+        updated_at: nowIso,
+        updated_by: updatedBy,
+      };
+      configs.set(deviceId, next);
+      return next;
+    },
+    requestDeviceWifiSetup: async (deviceId, updatedBy) => {
+      const existing = configs.get(deviceId);
+      const nowIso = new Date().toISOString();
+      const next: DeviceConfig = {
+        device_id: deviceId,
+        location: existing?.location ?? "home-office",
+        reporting_interval_seconds: existing?.reporting_interval_seconds ?? 300,
+        temperature_offset_c: existing?.temperature_offset_c ?? 4.0,
+        altitude_m: existing?.altitude_m ?? 0,
+        led_enabled: existing?.led_enabled ?? true,
+        config_version: (existing?.config_version ?? 0) + 1,
+        reboot_requested_at: existing?.reboot_requested_at ?? null,
+        wifi_setup_requested_at: nowIso,
         target_firmware_version: existing?.target_firmware_version ?? null,
         floor: existing?.floor ?? null,
         updated_at: nowIso,
@@ -218,6 +242,7 @@ function createMockDashboardService(): {
         led_enabled: existing?.led_enabled ?? true,
         config_version: (existing?.config_version ?? 0) + 1,
         reboot_requested_at: existing?.reboot_requested_at ?? null,
+        wifi_setup_requested_at: existing?.wifi_setup_requested_at ?? null,
         target_firmware_version: targetVersion,
         floor: existing?.floor ?? null,
         updated_at: nowIso,
@@ -1198,6 +1223,32 @@ async function main(): Promise<void> {
 
     console.log(
       "[PASS] 14. /api/experiments & /api/playbook enforce auth, Zod schemas, PATCH CORS, caching, and invalidation"
+    );
+
+    // 15. One-shot Wi-Fi setup mode trigger endpoint
+    const unauthWifiSetup = await apiRequest(
+      baseUrl,
+      "POST",
+      "/api/devices/feather-s3-01/wifi-setup"
+    );
+    assert.equal(unauthWifiSetup.status, 401);
+
+    const beforeWifiCfg = (await mockDashboard.service.getDeviceConfig("feather-s3-01"))!;
+    const wifiSetupRes = await apiRequest(
+      baseUrl,
+      "POST",
+      "/api/devices/feather-s3-01/wifi-setup",
+      { token: ownerJwt }
+    );
+    assert.equal(wifiSetupRes.status, 200);
+    assert.equal(wifiSetupRes.body.wifi_setup_requested, true);
+    const wifiCfg = wifiSetupRes.body.config as Record<string, unknown>;
+    assert.equal(typeof wifiCfg.wifi_setup_requested_at, "string");
+    assert.equal(wifiCfg.config_version, beforeWifiCfg.config_version + 1);
+    assert.equal(wifiCfg.reboot_requested_at, beforeWifiCfg.reboot_requested_at);
+    assert.equal(wifiCfg.target_firmware_version, beforeWifiCfg.target_firmware_version);
+    console.log(
+      "[PASS] 15. POST /api/devices/:deviceId/wifi-setup enforces auth, stamps wifi_setup_requested_at, and preserves other fields"
     );
 
     console.log("\nAll Dashboard API & WorkOS Auth verification checks passed!");

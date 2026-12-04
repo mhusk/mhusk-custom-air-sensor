@@ -375,6 +375,7 @@ def normalize_device_config(raw_config, defaults):
         "led_enabled": default_led,
         "config_version": 0,
         "reboot_requested_at": None,
+        "wifi_setup_requested_at": None,
         "target_firmware_version": None,
     }
 
@@ -416,6 +417,10 @@ def normalize_device_config(raw_config, defaults):
     if isinstance(raw_reboot, str) and parse_utc_timestamp_epoch(raw_reboot) is not None:
         normalized["reboot_requested_at"] = raw_reboot
 
+    raw_wifi_setup = raw_config.get("wifi_setup_requested_at")
+    if isinstance(raw_wifi_setup, str) and parse_utc_timestamp_epoch(raw_wifi_setup) is not None:
+        normalized["wifi_setup_requested_at"] = raw_wifi_setup
+
     raw_target_fw = raw_config.get("target_firmware_version")
     if isinstance(raw_target_fw, str) and is_valid_firmware_version(raw_target_fw):
         normalized["target_firmware_version"] = raw_target_fw
@@ -423,30 +428,43 @@ def normalize_device_config(raw_config, defaults):
     return normalized
 
 
-def should_trigger_reboot(
-    reboot_requested_at, boot_epoch, now_epoch, max_age_seconds=1800
+def should_trigger_one_shot(
+    requested_at, reference_epoch, now_epoch, max_age_seconds=1800
 ):
-    """Return True if a one-shot `reboot_requested_at` timestamp should trigger a reset.
+    """Return True if a one-shot UTC timestamp (`reboot_requested_at` / `wifi_setup_requested_at`)
+    is newer than `reference_epoch` and within `max_age_seconds`.
 
-    Compares the requested UTC timestamp against `boot_epoch` (recorded right after NTP
-    sync on startup) so a reboot never loops even though the sensor has read-only access
-    to `device_configs/{device_id}` and cannot clear the field.
+    Compares the requested UTC timestamp against `reference_epoch` (e.g., `boot_epoch` or
+    last handled epoch) so an action never loops even though the sensor has read-only
+    access to `device_configs/{device_id}` and cannot clear the field.
     """
-    if not reboot_requested_at:
+    if not requested_at:
         return False
-    if boot_epoch is None or now_epoch is None:
+    if reference_epoch is None or now_epoch is None:
         return False
-    if boot_epoch < 1700000000 or now_epoch < 1700000000:
+    if reference_epoch < 1700000000 or now_epoch < 1700000000:
         return False
 
-    req_epoch = parse_utc_timestamp_epoch(reboot_requested_at)
+    req_epoch = parse_utc_timestamp_epoch(requested_at)
     if req_epoch is None:
         return False
-    if req_epoch <= boot_epoch:
+    if req_epoch <= reference_epoch:
         return False
     if (now_epoch - req_epoch) > max_age_seconds:
         return False
     return True
+
+
+def should_trigger_reboot(
+    reboot_requested_at, boot_epoch, now_epoch, max_age_seconds=1800
+):
+    """Return True if a one-shot `reboot_requested_at` timestamp should trigger a reset."""
+    return should_trigger_one_shot(
+        reboot_requested_at,
+        boot_epoch,
+        now_epoch,
+        max_age_seconds=max_age_seconds,
+    )
 
 
 def build_reading_document(

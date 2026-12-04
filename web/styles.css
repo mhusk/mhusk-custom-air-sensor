@@ -1300,6 +1300,23 @@ input[type="checkbox"][switch].switch-fallback:checked::after {
   color: var(--text-muted);
 }
 
+.danger-zone__group {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.danger-zone__subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.danger-zone__divider {
+  margin-top: 0.5rem;
+  padding-top: 0.85rem;
+  border-top: 1px dashed var(--border);
+}
+
 /* ============================================================================
  * Accessible Dashboard Tabs (focusgroup + hidden="until-found" + fallback)
  * ============================================================================ */

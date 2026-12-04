@@ -63,6 +63,7 @@ export interface DashboardDataService {
     updatedBy: string
   ) => Promise<DeviceConfig>;
   requestDeviceReboot: (deviceId: string, updatedBy: string) => Promise<DeviceConfig>;
+  requestDeviceWifiSetup?: (deviceId: string, updatedBy: string) => Promise<DeviceConfig>;
   listFirmwareReleases: () => Promise<FirmwareReleaseManifest[]>;
   getFirmwareRelease: (version: string) => Promise<FirmwareReleaseManifest | null>;
   setDeviceTargetFirmwareVersion: (

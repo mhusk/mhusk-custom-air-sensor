@@ -18,6 +18,7 @@ import {
   listDeviceConfigs,
   listFirmwareReleases,
   requestDeviceReboot,
+  requestDeviceWifiSetup,
   setDeviceTargetFirmwareVersion,
   updateDeviceConfig,
 } from "../services/firestore.js";
@@ -111,6 +112,8 @@ export function createFirestoreDashboardService(
       updateDeviceConfig(deviceId, input, updatedBy, db),
     requestDeviceReboot: (deviceId, updatedBy) =>
       requestDeviceReboot(deviceId, updatedBy, db),
+    requestDeviceWifiSetup: (deviceId, updatedBy) =>
+      requestDeviceWifiSetup(deviceId, updatedBy, db),
     listFirmwareReleases: () => listFirmwareReleases(db),
     getFirmwareRelease: (version) => getFirmwareRelease(version, db),
     setDeviceTargetFirmwareVersion: (deviceId, targetVersion, updatedBy) =>

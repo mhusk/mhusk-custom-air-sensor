@@ -205,6 +205,18 @@ export function triggerDeviceReboot(deviceId) {
 }
 
 /**
+ * Stamps a safe one-shot `wifi_setup_requested_at` timestamp on `device_configs/{deviceId}`
+ * so the sensor opens its local WPA2 SoftAP setup portal on its next check-in.
+ *
+ * @param {string} deviceId
+ */
+export function triggerDeviceWifiSetup(deviceId) {
+  return authenticatedJsonFetch(`/api/devices/${encodeURIComponent(deviceId)}/wifi-setup`, {
+    method: "POST",
+  });
+}
+
+/**
  * Lists all published OTA firmware release manifests (newest-first).
  */
 export function fetchFirmwareReleases({ refresh = false } = {}) {

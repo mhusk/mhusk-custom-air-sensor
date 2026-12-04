@@ -120,6 +120,7 @@ export interface DeviceConfig {
   led_enabled: boolean;
   config_version: number;
   reboot_requested_at: string | null;
+  wifi_setup_requested_at: string | null;
   target_firmware_version: string | null;
   updated_at: string;
   updated_by: string;

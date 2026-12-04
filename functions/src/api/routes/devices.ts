@@ -23,7 +23,11 @@ function decodeRouteSegment(
 
 export function matchDeviceConfigRoute(
   pathname: string
-): { deviceId: string; action: "config" | "reboot" | "firmware"; invalidEncoding: boolean } | null {
+): {
+  deviceId: string;
+  action: "config" | "reboot" | "firmware" | "wifi-setup";
+  invalidEncoding: boolean;
+} | null {
   const configMatch = /^\/api\/devices\/([^/]+)\/config$/.exec(pathname);
   if (configMatch) {
     const decoded = decodeRouteSegment(configMatch[1]);
@@ -33,6 +37,15 @@ export function matchDeviceConfigRoute(
   if (rebootMatch) {
     const decoded = decodeRouteSegment(rebootMatch[1]);
     return { deviceId: decoded.value, action: "reboot", invalidEncoding: decoded.invalidEncoding };
+  }
+  const wifiSetupMatch = /^\/api\/devices\/([^/]+)\/wifi-setup$/.exec(pathname);
+  if (wifiSetupMatch) {
+    const decoded = decodeRouteSegment(wifiSetupMatch[1]);
+    return {
+      deviceId: decoded.value,
+      action: "wifi-setup",
+      invalidEncoding: decoded.invalidEncoding,
+    };
   }
   const firmwareMatch = /^\/api\/devices\/([^/]+)\/firmware$/.exec(pathname);
   if (firmwareMatch) {
@@ -50,7 +63,11 @@ export async function handleDeviceActionRoute(
     method: string;
     actor: string;
     service: DashboardDataService;
-    deviceRoute: { deviceId: string; action: "config" | "reboot" | "firmware"; invalidEncoding: boolean };
+    deviceRoute: {
+      deviceId: string;
+      action: "config" | "reboot" | "firmware" | "wifi-setup";
+      invalidEncoding: boolean;
+    };
     cache?: DashboardResponseCache;
   }
 ): Promise<void> {
@@ -145,6 +162,23 @@ export async function handleDeviceActionRoute(
     cache?.invalidate("overview");
     sendJson(res, 200, {
       reboot_requested: true,
+      config: saved,
+    });
+    return;
+  }
+
+  if (action === "wifi-setup" && method === "POST") {
+    if (!service.requestDeviceWifiSetup) {
+      sendJson(res, 501, {
+        error: "not_implemented",
+        message: "Device Wi-Fi setup trigger is not configured.",
+      });
+      return;
+    }
+    const saved = await service.requestDeviceWifiSetup(deviceId, actor);
+    cache?.invalidate("overview");
+    sendJson(res, 200, {
+      wifi_setup_requested: true,
       config: saved,
     });
     return;
