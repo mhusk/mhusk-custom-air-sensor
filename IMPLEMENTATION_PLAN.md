@@ -69,6 +69,7 @@ To keep every change easy to understand, debug, and learn from, every step in th
 - [ ] **Step 27**: Multi-Room Whole-House Intelligence (`compare_rooms`, Zero-Energy Internal Dilution Detector & Multi-Room Chart Overlays) (Phase 4)
 - [ ] **Step 28**: Scaling Toolkit — Node #2–3 Per-Device Provisioning CLI (`provision:device`) & Compact Satellite Enclosure Prompt (Phase 5)
 - [ ] **Step 29**: Live Hardware Walkthrough, First House Experiments & Final Docs (Phases 6–7)
+- [ ] **Step 30**: Wireless Wi-Fi Switching — WPA2 SoftAP Captive Portal, Multi-SSID Fallback, Printable QR Case Stickers & Dashboard Trigger (see [docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md](docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md))
 - [ ] **Future / Deferred**:
   - **Proactive Alerts**: Firestore `onDocumentCreated` push alerts with cooldowns (CO₂ / PM₂.₅ / stale sensor)
   - **Optional Smart-Home Actuation & VOC/NOₓ Expansion**: Triggering a HEPA air purifier smart plug on PM₂.₅ spikes and adding a Sensirion `SGP41` VOC/NOₓ breakout on STEMMA QT
@@ -402,6 +403,11 @@ To keep every change easy to understand, debug, and learn from, every step in th
 
 #### Steps 27–29: Whole-House `compare_rooms`, Provisioning CLI & Live Walkthrough
 - **Status**: `[ ] Planned` — Tracked in detail in [docs/plans/2026-11-27-multi-room-energy-experiments.md](docs/plans/2026-11-27-multi-room-energy-experiments.md) (Phases 4–7).
+
+#### Step 30: Wireless Wi-Fi Switching (WPA2 SoftAP Captive Portal, QR Stickers & Dashboard Trigger)
+- **Status**: `[ ] Planned (Draft)` — Tracked in detail in [docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md](docs/plans/2026-12-04-wifi-captive-portal-and-qr-setup.md).
+- **Goal**: Allow wireless Wi-Fi network switching from an iPhone or laptop browser without USB cables or a dedicated mobile app via a temporary WPA2 SoftAP captive portal, local multi-SSID fallback (`/wifi_override.json`), printable underside-of-case QR stickers, and an on-demand Web Dashboard trigger.
+- **Planned Deliverables**: `firmware/wifi_portal.py`, `firmware/app.py`, `firmware/firestore_client.py`, `firmware/settings.toml.example`, `scripts/generate_wifi_qr.py`, `functions/src/scripts/publishRelease.ts`, `functions/src/services/firestore/deviceConfigs.ts`, `functions/src/api/routes/devices.ts`, `web/` Device Settings drawer trigger, `docs/16-wifi-provisioning-and-qr-setup.md`, and matching offline/cloud verification tests.
 
 Deferred future horizons (beyond the active multi-room plan):
 - **Proactive Alerts**: Add a Firestore `onDocumentCreated` Cloud Function for push notifications (CO₂ > 1,200 ppm, PM₂.₅ > 35 µg/m³, or offline > 20 min) with cooldowns.
