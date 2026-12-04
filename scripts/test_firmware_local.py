@@ -1665,6 +1665,83 @@ def run_wifi_portal_phase2_tests():
     print("[PASS] Wi-Fi SoftAP captive portal tests passed (DNS, HTTP probes, /save, watchdog, timeout).")
 
 
+def run_wifi_qr_generator_tests():
+    """Verify QR escaping, parity with firmware derivation, path safety, and --dry-run."""
+    import importlib.util
+    import subprocess
+
+    qr_script_path = os.path.join(REPO_ROOT, "scripts", "generate_wifi_qr.py")
+    spec = importlib.util.spec_from_file_location("_test_generate_wifi_qr", qr_script_path)
+    qr_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(qr_mod)
+
+    # 1. Wi-Fi QR special character escaping (\ ; , : ")
+    assert qr_mod.escape_wifi_qr_field(r'a\b;c,d:e"f') == r'a\\b\;c\,d\:e\"f'
+    assert (
+        qr_mod.format_wifi_qr_payload("AirSensor-01", "p@ss;1:2")
+        == r"WIFI:T:WPA;S:AirSensor-01;P:p@ss\;1\:2;;"
+    )
+    assert qr_mod.format_wifi_qr_payload("OpenNet", "") == "WIFI:T:nopass;S:OpenNet;;"
+
+    # 2. Exact parity with firmware/wifi_portal.py on settings.toml.example
+    example_path = os.path.join(FIRMWARE_DIR, "settings.toml.example")
+    example_settings = load_toml_settings(example_path)
+    ap_ssid, ap_pw = wifi_portal.derive_setup_ap_credentials(
+        example_settings["SENSOR_DEVICE_ID"],
+        example_settings["FIREBASE_DEVICE_PASSWORD"],
+    )
+    assert ap_ssid == "AirSensor-feather-s3-01"
+    assert len(ap_pw) == 12
+
+    # 3. Tracked path safety guard
+    for bad_path in (
+        os.path.join(REPO_ROOT, "docs", "qr.svg"),
+        os.path.join(REPO_ROOT, "firmware", "qr.svg"),
+    ):
+        try:
+            qr_mod.validate_output_path(bad_path, repo_root=REPO_ROOT)
+            raise AssertionError(f"Expected ValueError for tracked path {bad_path!r}")
+        except ValueError:
+            pass
+    safe_media_path = os.path.join(REPO_ROOT, "local_media_raw", "qr_stickers", "test.svg")
+    assert qr_mod.validate_output_path(safe_media_path, repo_root=REPO_ROOT).endswith(
+        os.path.join("local_media_raw", "qr_stickers", "test.svg")
+    )
+    assert qr_mod.validate_output_path("/tmp/external-sticker.svg", repo_root=REPO_ROOT)
+
+    # 4. SVG rendering (password omitted by default, included only with show_password=True)
+    matrix = [[(r + c) % 2 == 0 for c in range(21)] for r in range(21)]
+    svg_default = qr_mod.render_sticker_svg(matrix, ap_ssid, "feather-s3-01")
+    assert "<svg " in svg_default
+    assert 'width="30mm"' in svg_default
+    assert 'height="38mm"' in svg_default
+    assert "AirSensor-feather-s3-01" in svg_default
+    assert ap_pw not in svg_default
+
+    svg_with_pw = qr_mod.render_sticker_svg(
+        matrix, ap_ssid, "feather-s3-01", show_password=True, ap_password=ap_pw
+    )
+    assert f"Pass: {ap_pw}" in svg_with_pw
+
+    # 5. Subprocess --dry-run exits 0, redacts passphrase, and writes zero files
+    dry_run_out = os.path.join(
+        REPO_ROOT, "local_media_raw", "qr_stickers", "wifi-setup-feather-s3-01.svg"
+    )
+    existed_before = os.path.exists(dry_run_out)
+    proc = subprocess.run(
+        [sys.executable, qr_script_path, "--settings", example_path, "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "[DRY-RUN]" in proc.stdout
+    assert "AirSensor-feather-s3-01" in proc.stdout
+    assert ap_pw not in proc.stdout
+    assert os.path.exists(dry_run_out) == existed_before
+
+    print("[PASS] Wi-Fi QR case-sticker generator tests passed (escaping, parity, path guard, --dry-run).")
+
+
 def run_live_fetch_config(settings_path):
     """Sign in as the sensor device and fetch/normalize live `device_configs/{device_id}`."""
     if not os.path.exists(settings_path):
@@ -1823,6 +1900,7 @@ def main():
     run_hardening_tests()
     run_wifi_portal_phase1_tests()
     run_wifi_portal_phase2_tests()
+    run_wifi_qr_generator_tests()
 
     if args.fetch_config:
         run_live_fetch_config(args.settings)

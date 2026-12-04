@@ -77,12 +77,12 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 
 ### Phase 3: Printable QR Case-Sticker Generator
 **Changes:**
-- [ ] **Local QR Sticker CLI (`scripts/generate_wifi_qr.py`):**
+- [x] **Local QR Sticker CLI (`scripts/generate_wifi_qr.py`):**
   - Read gitignored `firmware/settings.toml` (or accept `--device-id` + env/prompt) and reuse the exact `derive_setup_ap_credentials()` function + Wi-Fi QR payload escaping (`WIFI:T:WPA;S:...;P:...;;`).
   - Generate a compact printable SVG sticker (`~30 × 38 mm`) sized for the underside of the 3D-printed enclosure (QR matrix + `AirSensor-<device_id>` caption + short fallback note).
   - Default output to gitignored `local_media_raw/qr_stickers/` and refuse writing into tracked repository paths unless explicitly overridden.
   - Support `--dry-run` (verifies parsing and prints redacted diagnostics without printing passphrases or writing files).
-- [ ] **CLI Tests (`scripts/test_firmware_local.py`):**
+- [x] **CLI Tests (`scripts/test_firmware_local.py`):**
   - Verify QR payload escaping for special characters (`\`, `;`, `,`, `:`), SVG structure generation, tracked-path refusal, and `--dry-run` redaction.
 
 **Validation Gate 3:**
