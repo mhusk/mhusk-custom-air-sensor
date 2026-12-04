@@ -1321,6 +1321,350 @@ def run_wifi_portal_phase1_tests():
     print("[PASS] Wi-Fi multi-SSID store & WPA2 passphrase derivation tests passed.")
 
 
+def run_wifi_portal_phase2_tests():
+    """Verify captive portal DNS/HTTP parsing, probe redirects, form save, and portal loop."""
+    import tempfile
+    import types
+
+    # 1. URL decode, form parsing, and HTML escaping
+    assert wifi_portal.url_decode("My+Home%20WiFi%21") == "My Home WiFi!"
+    parsed_form = wifi_portal.parse_form_urlencoded(
+        "ssid_select=OldNet&ssid_manual=New%2BNet&password=p%40ss%3D1234"
+    )
+    assert parsed_form == {
+        "ssid_select": "OldNet",
+        "ssid_manual": "New+Net",
+        "password": "p@ss=1234",
+    }
+    assert wifi_portal.html_escape('<a "b">&\'c\'') == "&lt;a &quot;b&quot;&gt;&amp;&#x27;c&#x27;"
+
+    # 2. Wildcard DNS responder (A -> 192.168.4.1, AAAA -> NOERROR 0 answers, malformed -> None)
+    # Query for "captive.apple.com" TYPE A (1), CLASS IN (1)
+    qname = b"\x07captive\x05apple\x03com\x00"
+    dns_a_query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + qname + b"\x00\x01\x00\x01"
+    dns_a_resp = wifi_portal.build_dns_response(dns_a_query, "192.168.4.1")
+    assert dns_a_resp is not None
+    assert dns_a_resp[0:2] == b"\x12\x34"
+    assert dns_a_resp[6:8] == b"\x00\x01"  # ANCOUNT = 1
+    assert dns_a_resp[-4:] == bytes((192, 168, 4, 1))
+
+    dns_aaaa_query = b"\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + qname + b"\x00\x1c\x00\x01"
+    dns_aaaa_resp = wifi_portal.build_dns_response(dns_aaaa_query, "192.168.4.1")
+    assert dns_aaaa_resp is not None
+    assert dns_aaaa_resp[0:2] == b"\xab\xcd"
+    assert dns_aaaa_resp[6:8] == b"\x00\x00"  # ANCOUNT = 0
+
+    assert wifi_portal.build_dns_response(b"\x00\x01") is None
+    assert wifi_portal.build_dns_response(b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x10bad") is None
+
+    # 3. HTTP request parsing & captive-portal probe / foreign-Host redirects
+    raw_probe = (
+        b"GET /hotspot-detect.html?foo=1 HTTP/1.1\r\n"
+        b"Host: captive.apple.com\r\n"
+        b"\r\n"
+    )
+    method, path, headers, body = wifi_portal.parse_http_request(raw_probe)
+    assert (method, path, headers["host"], body) == (
+        "GET",
+        "/hotspot-detect.html",
+        "captive.apple.com",
+        b"",
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanned = [{"ssid": "Guest24", "rssi": -45, "channel": 6}]
+        for probe_path in ("/hotspot-detect.html", "/generate_204", "/fwlink"):
+            probe_resp = wifi_portal.handle_http_request(
+                "GET",
+                probe_path,
+                {"host": "192.168.4.1"},
+                b"",
+                device_id="feather-s3-01",
+                scanned_networks=scanned,
+                saved_count=0,
+                root_dir=tmpdir,
+            )
+            assert probe_resp["status_code"] == 302
+            assert probe_resp["headers"]["Location"] == "http://192.168.4.1/"
+
+        foreign_resp = wifi_portal.handle_http_request(
+            "GET",
+            "/",
+            {"host": "connectivitycheck.gstatic.com"},
+            b"",
+            device_id="feather-s3-01",
+            scanned_networks=scanned,
+            saved_count=0,
+            root_dir=tmpdir,
+        )
+        assert foreign_resp["status_code"] == 302
+
+        # GET / renders form without echoing stored passwords
+        wifi_portal.save_network("ExistingNet", "secret-should-never-render", root_dir=tmpdir)
+        get_resp = wifi_portal.handle_http_request(
+            "GET",
+            "/",
+            {"host": "192.168.4.1"},
+            b"",
+            device_id="feather-s3-01",
+            scanned_networks=scanned,
+            saved_count=1,
+            root_dir=tmpdir,
+        )
+        assert get_resp["status_code"] == 200
+        assert "Guest24 (-45 dBm)" in get_resp["body"]
+        assert "secret-should-never-render" not in get_resp["body"]
+
+        # POST /save invalid password returns 400 and does NOT overwrite saved store
+        bad_post = wifi_portal.handle_http_request(
+            "POST",
+            "/save",
+            {"host": "192.168.4.1"},
+            b"ssid_select=Guest24&ssid_manual=&password=tiny",
+            device_id="feather-s3-01",
+            scanned_networks=scanned,
+            saved_count=1,
+            root_dir=tmpdir,
+        )
+        assert bad_post["status_code"] == 400
+        assert len(wifi_portal.load_saved_networks(tmpdir)) == 1
+        assert wifi_portal.load_saved_networks(tmpdir)[0]["ssid"] == "ExistingNet"
+
+        # POST /save valid writes new network to top of /wifi_override.json
+        good_post = wifi_portal.handle_http_request(
+            "POST",
+            "/save",
+            {"host": "192.168.4.1"},
+            b"ssid_select=Guest24&ssid_manual=Manual24&password=correcthorse",
+            device_id="feather-s3-01",
+            scanned_networks=scanned,
+            saved_count=1,
+            root_dir=tmpdir,
+        )
+        assert good_post["status_code"] == 200
+        assert good_post["saved_ssid"] == "Manual24"
+        assert wifi_portal.load_saved_networks(tmpdir)[0] == {
+            "ssid": "Manual24",
+            "password": "correcthorse",
+        }
+
+    # 4. Mocked run_portal() end-to-end happy path & self-healing timeout path
+    class _MockUdpSock:
+        def __init__(self, queries):
+            self._queries = list(queries)
+            self.sent = []
+            self.closed = False
+
+        def settimeout(self, t):
+            pass
+
+        def bind(self, addr):
+            self.bound = addr
+
+        def recvfrom_into(self, buf):
+            if not self._queries:
+                raise OSError("timed out")
+            pkt, addr = self._queries.pop(0)
+            buf[: len(pkt)] = pkt
+            return len(pkt), addr
+
+        def sendto(self, payload, addr):
+            self.sent.append((payload, addr))
+
+        def close(self):
+            self.closed = True
+
+    class _MockClientSock:
+        def __init__(self, raw_req):
+            self._req = raw_req
+            self._offset = 0
+            self.sent = bytearray()
+            self.closed = False
+
+        def settimeout(self, t):
+            pass
+
+        def recv_into(self, buf):
+            if self._offset >= len(self._req):
+                return 0
+            take = min(len(buf), len(self._req) - self._offset)
+            buf[:take] = self._req[self._offset : self._offset + take]
+            self._offset += take
+            return take
+
+        def send(self, view):
+            chunk = bytes(view)
+            self.sent.extend(chunk)
+            return len(chunk)
+
+        def close(self):
+            self.closed = True
+
+    class _MockTcpSock:
+        def __init__(self, clients):
+            self._clients = list(clients)
+            self.closed = False
+
+        def settimeout(self, t):
+            pass
+
+        def bind(self, addr):
+            self.bound = addr
+
+        def listen(self, backlog):
+            pass
+
+        def accept(self):
+            if not self._clients:
+                raise OSError("timed out")
+            c = self._clients.pop(0)
+            return c, ("192.168.4.2", 54321)
+
+        def close(self):
+            self.closed = True
+
+    class _MockPool:
+        AF_INET = 2
+        SOCK_DGRAM = 2
+        SOCK_STREAM = 1
+
+        def __init__(self, udp_sock, tcp_sock):
+            self._udp = udp_sock
+            self._tcp = tcp_sock
+
+        def socket(self, af, kind):
+            return self._udp if kind == self.SOCK_DGRAM else self._tcp
+
+    class _MockPoolMod:
+        def __init__(self, udp_sock, tcp_sock):
+            self._pool = _MockPool(udp_sock, tcp_sock)
+
+        def SocketPool(self, radio):
+            return self._pool
+
+    class _MockRadio:
+        def __init__(self):
+            self.events = []
+            self.ap_active = True
+            self.ipv4_address_ap = "192.168.4.1"
+
+        def start_scanning_networks(self):
+            self.events.append("scan_start")
+            return [types.SimpleNamespace(ssid="Upstairs24", rssi=-55, channel=1)]
+
+        def stop_scanning_networks(self):
+            self.events.append("scan_stop")
+
+        def stop_station(self):
+            self.events.append("stop_station")
+
+        def start_ap(self, ssid, password):
+            self.events.append(("start_ap", ssid, password))
+            self.ap_active = True
+
+        def stop_ap(self):
+            self.events.append("stop_ap")
+            self.ap_active = False
+
+    class _MockLed:
+        def __init__(self):
+            self.enabled = False
+            self.colors = []
+
+        def set_enabled(self, val):
+            self.enabled = bool(val)
+
+        def set(self, color):
+            self.colors.append(color)
+
+        def off(self):
+            self.colors.append((0, 0, 0))
+
+    # 4a. Happy path: pre-AP scan -> DNS query -> POST /save -> stop_ap -> reset
+    with tempfile.TemporaryDirectory() as tmpdir:
+        post_body = b"ssid_select=Upstairs24&ssid_manual=&password=new-wifi-pass"
+        post_req = (
+            b"POST /save HTTP/1.1\r\n"
+            b"Host: 192.168.4.1\r\n"
+            b"Content-Type: application/x-www-form-urlencoded\r\n"
+            + f"Content-Length: {len(post_body)}\r\n\r\n".encode("ascii")
+            + post_body
+        )
+        client_sock = _MockClientSock(post_req)
+        udp_sock = _MockUdpSock([(dns_a_query, ("192.168.4.2", 5353))])
+        tcp_sock = _MockTcpSock([client_sock])
+        radio = _MockRadio()
+        led = _MockLed()
+        wdt_feeds = [0]
+        resets = [0]
+        clock = [100.0]
+
+        def _mono():
+            clock[0] += 0.2
+            return clock[0]
+
+        res = wifi_portal.run_portal(
+            "feather-s3-01",
+            "AirSensor-feather-s3-01",
+            "SETUPPASS234",
+            root_dir=tmpdir,
+            timeout_seconds=30,
+            led=led,
+            feed_watchdog_fn=lambda: wdt_feeds.__setitem__(0, wdt_feeds[0] + 1),
+            wifi_radio=radio,
+            socketpool_mod=_MockPoolMod(udp_sock, tcp_sock),
+            reset_fn=lambda: resets.__setitem__(0, resets[0] + 1),
+            monotonic_fn=_mono,
+            sleep_fn=lambda s: None,
+        )
+        assert res == {"status": "saved", "ssid": "Upstairs24"}
+        assert resets[0] == 1
+        assert wdt_feeds[0] >= 3
+        assert radio.events.index("scan_start") < radio.events.index(
+            ("start_ap", "AirSensor-feather-s3-01", "SETUPPASS234")
+        )
+        assert "stop_ap" in radio.events
+        assert udp_sock.closed and tcp_sock.closed and client_sock.closed
+        assert len(udp_sock.sent) == 1
+        assert b"200 OK" in bytes(client_sock.sent)
+        assert led.enabled is False  # Restored previous LED mute preference
+        assert wifi_portal.load_saved_networks(tmpdir)[0] == {
+            "ssid": "Upstairs24",
+            "password": "new-wifi-pass",
+        }
+
+    # 4b. Timeout path: exits cleanly, stops AP, does NOT reset
+    with tempfile.TemporaryDirectory() as tmpdir:
+        udp_sock = _MockUdpSock([])
+        tcp_sock = _MockTcpSock([])
+        radio = _MockRadio()
+        resets = [0]
+        clock = [0.0]
+
+        def _fast_mono():
+            clock[0] += 1.0
+            return clock[0]
+
+        res = wifi_portal.run_portal(
+            "feather-s3-01",
+            "AirSensor-feather-s3-01",
+            "SETUPPASS234",
+            root_dir=tmpdir,
+            timeout_seconds=5,
+            wifi_radio=radio,
+            socketpool_mod=_MockPoolMod(udp_sock, tcp_sock),
+            reset_fn=lambda: resets.__setitem__(0, resets[0] + 1),
+            monotonic_fn=_fast_mono,
+            sleep_fn=lambda s: None,
+        )
+        assert res == {"status": "timeout", "ssid": None}
+        assert resets[0] == 0
+        assert "stop_ap" in radio.events
+        assert udp_sock.closed and tcp_sock.closed
+
+    print("[PASS] Wi-Fi SoftAP captive portal tests passed (DNS, HTTP probes, /save, watchdog, timeout).")
+
+
 def run_live_fetch_config(settings_path):
     """Sign in as the sensor device and fetch/normalize live `device_configs/{device_id}`."""
     if not os.path.exists(settings_path):
@@ -1478,6 +1822,7 @@ def main():
     run_ota_updater_tests()
     run_hardening_tests()
     run_wifi_portal_phase1_tests()
+    run_wifi_portal_phase2_tests()
 
     if args.fetch_config:
         run_live_fetch_config(args.settings)

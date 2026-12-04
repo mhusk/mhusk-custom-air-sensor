@@ -65,6 +65,8 @@ WATCHDOG_TIMEOUT_SECONDS = 60
 NETWORK_RETRY_SECONDS = 30
 HARDWARE_RETRY_SECONDS = 15
 MAX_CONSECUTIVE_NETWORK_ERRORS = 10
+WIFI_FAILURES_BEFORE_PORTAL = 4
+WIFI_PORTAL_TIMEOUT_SECONDS = 480
 
 # Onboard NeoPixel status colors (R, G, B)
 COLOR_OFF = (0, 0, 0)
@@ -73,6 +75,7 @@ COLOR_CYAN = (0, 200, 255)
 COLOR_GREEN = (0, 255, 0)
 COLOR_AMBER = (255, 140, 0)
 COLOR_RED = (255, 0, 0)
+COLOR_PURPLE = (160, 0, 255)
 
 # Public Google Trust Services Root CA certificates (valid through 2036-06-22).
 # Loading these direct self-signed anchors avoids ESP-IDF's MBEDTLS_ERR_X509_FATAL_ERROR
@@ -578,6 +581,7 @@ def main(on_healthy=None):
     applied_scd40_offset = None
     applied_scd40_altitude = None
     consecutive_network_errors = 0
+    consecutive_wifi_failures = 0
     first_boot = True
     boot_confirmed = False
 
@@ -609,6 +613,7 @@ def main(on_healthy=None):
                     config["CIRCUITPY_WIFI_SSID"],
                     config["CIRCUITPY_WIFI_PASSWORD"],
                 )
+                consecutive_wifi_failures = 0
                 if pool is None or client is None:
                     pool = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
                     ssl_context = _build_google_ssl_context()
@@ -956,6 +961,35 @@ def main(on_healthy=None):
                 if not wifi.radio.connected or consecutive_network_errors >= 2:
                     pool = None
                     client = None
+
+                if not wifi.radio.connected:
+                    consecutive_wifi_failures += 1
+                    if (
+                        consecutive_wifi_failures >= WIFI_FAILURES_BEFORE_PORTAL
+                        and not ota_updater.is_fs_readonly()
+                    ):
+                        ap_ssid, ap_password = wifi_portal.derive_setup_ap_credentials(
+                            device_id,
+                            config["FIREBASE_DEVICE_PASSWORD"],
+                            config.get("WIFI_SETUP_PASSWORD"),
+                        )
+                        print(
+                            "[Wi-Fi] Entering WPA2 setup portal (SSID: {})...".format(
+                                ap_ssid
+                            )
+                        )
+                        portal_result = wifi_portal.run_portal(
+                            device_id=device_id,
+                            ap_ssid=ap_ssid,
+                            ap_password=ap_password,
+                            timeout_seconds=WIFI_PORTAL_TIMEOUT_SECONDS,
+                            led=led,
+                            feed_watchdog_fn=feed_watchdog,
+                        )
+                        consecutive_wifi_failures = 0
+                        consecutive_network_errors = 0
+                        if portal_result.get("status") == "timeout":
+                            continue
 
                 gc.collect()
                 led.blink_for(COLOR_AMBER, NETWORK_RETRY_SECONDS, 0.8, 0.8)

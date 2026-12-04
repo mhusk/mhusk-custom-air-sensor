@@ -28,7 +28,7 @@ export const DEFAULT_CORE_OTA_FILES = [
   "firestore_client.py",
 ] as const;
 
-export const OPTIONAL_OTA_FILES = ["ota_updater.py"] as const;
+export const OPTIONAL_OTA_FILES = ["ota_updater.py", "wifi_portal.py"] as const;
 
 export const DEFAULT_MIN_BOOTLOADER_VERSION = "1.0.0";
 export const MAX_RELEASE_NOTES_LENGTH = 2000;

@@ -66,6 +66,7 @@ function runOfflineUnitChecks(): void {
   assert.equal(isValidOtaFilename("aqi.py"), true);
   assert.equal(isValidOtaFilename("firestore_client.py"), true);
   assert.equal(isValidOtaFilename("ota_updater.py"), true);
+  assert.equal(isValidOtaFilename("wifi_portal.py"), true);
   assert.equal(isValidOtaFilename("boot.py"), false);
   assert.equal(isValidOtaFilename("code.py"), false);
   assert.equal(isValidOtaFilename("settings.toml"), false);
@@ -111,6 +112,7 @@ function runOfflineUnitChecks(): void {
   assert.ok(bundle.files["app.py"]);
   assert.ok(bundle.files["aqi.py"]);
   assert.ok(bundle.files["firestore_client.py"]);
+  assert.ok(bundle.files["wifi_portal.py"]);
 
   let expectedTotal = 0;
   for (const artifact of bundle.artifacts) {

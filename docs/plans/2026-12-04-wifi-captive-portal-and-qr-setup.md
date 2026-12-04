@@ -52,19 +52,19 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 
 ### Phase 2: Pure-Python SoftAP Captive Portal & OTA Bundling
 **Changes:**
-- [ ] **Pre-AP 2.4 GHz Scan & SoftAP Captive Portal (`firmware/wifi_portal.py`):**
+- [x] **Pre-AP 2.4 GHz Scan & SoftAP Captive Portal (`firmware/wifi_portal.py`):**
   - Scan visible 2.4 GHz networks *before* calling `wifi.radio.start_ap()` (deduped by strongest RSSI, sorted strongest-first, top 15) so users never accidentally enter a 5 GHz-only SSID.
   - Start WPA2 SoftAP (`wifi.radio.start_ap(...)` with defensive `stop_ap()` / `stop_station()` cleanup) and pulse the onboard NeoPixel purple (`COLOR_PURPLE = (160, 0, 255)`).
   - Serve a non-blocking `socketpool` UDP port-53 wildcard DNS responder + TCP port-80 minimal HTTP server:
     - Captive-portal OS probes (`/hotspot-detect.html`, `/generate_204`, `/connecttest.txt`, `/fwlink`) → `302 Found` to `http://192.168.4.1/`.
     - `GET /` → mobile-friendly setup form listing scanned 2.4 GHz SSIDs + manual SSID input + password field (never echoing stored passwords).
     - `POST /save` → validate & atomically write `/wifi_override.json`, return confirmation page, close sockets, call `wifi.radio.stop_ap()`, and call `microcontroller.reset()` for clean ESP-IDF radio and heap state.
-- [ ] **Watchdog, Self-Healing Timeout & Auto-Fallback (`firmware/app.py`):**
+- [x] **Watchdog, Self-Healing Timeout & Auto-Fallback (`firmware/app.py`):**
   - Feed the 60s hardware watchdog (`feed_watchdog()`) every `<=0.25s` inside the non-blocking HTTP/DNS poll loop.
   - Enforce a self-healing timeout (`WIFI_PORTAL_TIMEOUT_SECONDS = 480`, extending while actively used, then cleanly stopping the AP and resuming normal Wi-Fi retries so temporary router reboots never strand a node).
   - Skip AP setup mode when `ota_updater.is_fs_readonly()` is `True` (USB maintenance mode).
   - Trigger automatic SoftAP fallback after `WIFI_FAILURES_BEFORE_PORTAL = 4` consecutive failed connection cycles on wall power.
-- [ ] **OTA Release Bundling (`functions/src/scripts/publishRelease.ts`, `functions/src/scripts/verifyRelease.ts`, `scripts/test_firmware_local.py`):**
+- [x] **OTA Release Bundling (`functions/src/scripts/publishRelease.ts`, `functions/src/scripts/verifyRelease.ts`, `scripts/test_firmware_local.py`):**
   - Add `"wifi_portal.py"` to `OPTIONAL_OTA_FILES` in `functions/src/scripts/publishRelease.ts` and cover bundling in `functions/src/scripts/verifyRelease.ts`.
   - Add offline HTTP/DNS parser, captive-portal probe redirect, and form-submission unit tests in `scripts/test_firmware_local.py`.
 
