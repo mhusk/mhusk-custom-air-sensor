@@ -106,7 +106,7 @@ Enable zero-app, zero-USB Wi-Fi network switching from an iPhone or laptop brows
 - [x] **Web Dashboard UI (`web/index.html`, `web/api.js`, `web/app.js`, `web/styles.css`, `scripts/verify_web_dashboard.mjs`):**
   - Add a **Change Wi-Fi Network** button + confirmation `<dialog>` in the Device Settings drawer explaining the 3-step QR-scan setup flow, and add semantics checks in `scripts/verify_web_dashboard.mjs`.
 
-*(Offline Validation Gate 4 passed; live `firebase deploy --only functions,hosting` Cloud Deploy Gate pending user approval.)*
+*(Offline Validation Gate 4 passed; `firebase deploy --only functions,hosting` succeeded and live smoke checks—`GET /health` 200, live Hosting UI contains `open-wifi-setup-confirm-btn` & `wifi-setup-dialog`, and unauthenticated `POST /api/devices/feather-s3-01/wifi-setup` returned `401`—passed on 2026-12-04.)*
 
 **Validation Gate 4 (Offline + Cloud Deploy Gate):**
 - Command / check:
