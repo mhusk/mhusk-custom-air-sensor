@@ -126,6 +126,7 @@ async function runSuite(mode: "mock" | "live"): Promise<void> {
       }>) ?? [];
     const toolNames = tools.map((t) => t.name).sort();
     assert.deepEqual(toolNames, [
+      "compare_rooms",
       "get_air_quality_summary",
       "get_house_playbook",
       "get_latest_reading",
@@ -263,6 +264,36 @@ async function runSuite(mode: "mock" | "live"): Promise<void> {
     assert.ok(statusPayload.device_count >= 1);
     console.log(
       `   [PASS] tools/call get_sensor_status -> devices=${statusPayload.device_count} (${statusPayload.devices[0].device_id}: ${statusPayload.devices[0].status})`
+    );
+
+    // 7a2. tools/call: compare_rooms
+    const compareRes = await postMcp(
+      baseUrl,
+      {
+        jsonrpc: "2.0",
+        id: 60,
+        method: "tools/call",
+        params: {
+          name: "compare_rooms",
+          arguments: {},
+        },
+      },
+      bearerSecret
+    );
+    assert.equal(compareRes.status, 200);
+    assert.equal(Boolean(compareRes.body.result?.isError), false);
+    const compareContent = (compareRes.body.result?.content as Array<{ text: string }>) ?? [];
+    const comparePayload = JSON.parse(compareContent[0].text) as {
+      room_count: number;
+      whole_house: { reporting_room_count: number };
+      dilution_opportunities: unknown[];
+      pm_gradients: unknown[];
+    };
+    assert.ok(comparePayload.room_count >= 1);
+    assert.ok(Array.isArray(comparePayload.dilution_opportunities));
+    assert.ok(Array.isArray(comparePayload.pm_gradients));
+    console.log(
+      `   [PASS] tools/call compare_rooms -> rooms=${comparePayload.room_count}`
     );
 
     // 7b. tools/call: get_ventilation_forecast
@@ -608,6 +639,7 @@ async function runSuite(mode: "mock" | "live"): Promise<void> {
     const promptMessages =
       (promptGet.body.result?.messages as Array<{ content: { text: string } }>) ?? [];
     assert.ok(promptMessages.length === 1);
+    assert.ok(promptMessages[0].content.text.includes("compare_rooms"));
     assert.ok(promptMessages[0].content.text.includes("get_latest_reading"));
     assert.ok(promptMessages[0].content.text.includes("get_ventilation_forecast"));
     assert.ok(promptMessages[0].content.text.includes("get_house_playbook"));

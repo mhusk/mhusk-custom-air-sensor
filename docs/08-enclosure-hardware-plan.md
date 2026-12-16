@@ -3,7 +3,7 @@
 > **Mechanical design specification & print guide** — Defines a 100% screwless, support-free, low-profile smart-home enclosure for the **Adafruit ESP32-S3 Feather (PID 5477)**, **SCD-40 (PID 5187)**, **PMSA003I (PID 4632)**, and **2× 300 mm STEMMA QT cables**, optimized for a bedroom nightstand or wall mount.
 
 > [!TIP]
-> A clean, copy-pasteable master prompt for generating the 3D CAD model in [SpeakCAD](https://speakcad.com/) is stored in [`enclosure/speakcad-prompt.txt`](../enclosure/speakcad-prompt.txt) and reproduced in [Section 6](#6-ready-to-paste-speakcad-prompt) below. If you are patching an existing v1 SpeakCAD model (`TD6H6L`), use the targeted delta prompt in [`enclosure/speakcad-fix-prompt.txt`](../enclosure/speakcad-fix-prompt.txt).
+> A clean, copy-pasteable master prompt for generating the 3D CAD model in [SpeakCAD](https://speakcad.com/) is stored in [`enclosure/speakcad-prompt.txt`](../enclosure/speakcad-prompt.txt) and reproduced in [Section 6](#6-ready-to-paste-speakcad-prompt) below. If you are patching an existing v1 SpeakCAD model (`TD6H6L`), use the targeted delta prompt in [`enclosure/speakcad-fix-prompt.txt`](../enclosure/speakcad-fix-prompt.txt). For the compact `SCD-40`-only satellite enclosure (Node 3, no `PMSA003I` and no spool posts), use [`enclosure/speakcad-satellite-prompt.txt`](../enclosure/speakcad-satellite-prompt.txt) (summarized in [Section 9](#9-compact-scd-40-only-satellite-variant-node-3)).
 
 ---
 
@@ -244,3 +244,14 @@ Once the final v2 print finishes and all three boards are snapped inside, let th
 | **Site Elevation (`altitude_m`)** | ✅ Configured | Configured privately in `device_configs` | Local elevation applied for SCD-40 CO₂ pressure compensation (kept private outside Git) |
 | **Dark-Room LED Light Bleed** | ✅ Completed *(Note)* | Faint bleed through white lid | With a white PLA case, onboard breakout power LEDs bleed faintly through the `3.0 mm` top lid in a dark room. Mute the Feather NeoPixel in the dashboard (`led_enabled: false`) and either print in darker opaque filament (e.g., Charcoal Matte PLA) or cover breakout power LEDs with small squares of black electrical tape |
 | **PMSA003I Fan Acoustics** | ✅ Completed | Inaudible | No noticeable fan noise inside the printed enclosure at normal bedroom distance |
+
+---
+
+## 9. Compact `SCD-40`-Only Satellite Variant (Node 3)
+
+For secondary rooms that only need CO₂, temperature, and relative humidity (Node 3 in [Guide 15](./15-fleet-hardware-and-bom.md)), use the compact satellite SpeakCAD prompt in [`enclosure/speakcad-satellite-prompt.txt`](../enclosure/speakcad-satellite-prompt.txt).
+
+- **External dimensions:** **86.0 × 78.0 × 24.0 mm** (`80.0 × 72.0 × 18.0 mm` internal cavity) — ~42% smaller volume than the full-suite `128.0 × 84.0 × 26.0 mm` hub, with the same `3.0 mm` walls, `8.0 mm` corner radii, and rear-entry `45°` sliding dovetail lid.
+- **Hardware & cabling:** Houses **ESP32-S3 Feather (PID 5477)** + **SCD-40 (PID 5187)** connected by **1× 50 mm STEMMA QT cable** (no `PMSA003I` particulate sensor, no rear fan grilles, and no cable spool posts). The SCD-40 cradle is rotated 90° so its active STEMMA QT port points straight toward the center channel.
+- **Thermal isolation:** Uses a **16.0 mm double-walled dead-air thermal break** (two `2.0 mm` vertical baffle walls with staggered bottom cable notches flanking a `12.0 mm` open center channel) between the Feather and the SCD-40, with Left-wall louvers on the sensor side and Right-wall convection vents on the MCU side.
+- **Mounting & QR sticker:** Preserves the 4× `10.5 mm` corner bumper recesses, 2× recessed blind wall-mount keyholes (`36.0 mm` c-c), and a flat `48 × 38 mm` central-rear underside patch sized for the `30 × 38 mm` printable Wi-Fi setup QR sticker.

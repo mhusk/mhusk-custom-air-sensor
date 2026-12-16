@@ -467,6 +467,14 @@ def should_trigger_reboot(
     )
 
 
+def _optional_int(value):
+    return None if value is None else int(value)
+
+
+def _optional_str(value):
+    return None if value is None else str(value)
+
+
 def build_reading_document(
     device_id,
     location,
@@ -496,17 +504,17 @@ def build_reading_document(
         "temperature_c": round(float(temperature_c), 2),
         "temperature_f": round(float(temperature_f), 2),
         "humidity_percent": round(float(humidity_percent), 2),
-        "pm1_0_ug_m3": int(pm1_0_ug_m3),
-        "pm2_5_ug_m3": int(pm2_5_ug_m3),
-        "pm10_0_ug_m3": int(pm10_0_ug_m3),
-        "aqi_us": int(aqi_us),
-        "aqi_category": str(aqi_category),
-        "particles_0_3um": int(particles_0_3um),
-        "particles_0_5um": int(particles_0_5um),
-        "particles_1_0um": int(particles_1_0um),
-        "particles_2_5um": int(particles_2_5um),
-        "particles_5_0um": int(particles_5_0um),
-        "particles_10_0um": int(particles_10_0um),
+        "pm1_0_ug_m3": _optional_int(pm1_0_ug_m3),
+        "pm2_5_ug_m3": _optional_int(pm2_5_ug_m3),
+        "pm10_0_ug_m3": _optional_int(pm10_0_ug_m3),
+        "aqi_us": _optional_int(aqi_us),
+        "aqi_category": _optional_str(aqi_category),
+        "particles_0_3um": _optional_int(particles_0_3um),
+        "particles_0_5um": _optional_int(particles_0_5um),
+        "particles_1_0um": _optional_int(particles_1_0um),
+        "particles_2_5um": _optional_int(particles_2_5um),
+        "particles_5_0um": _optional_int(particles_5_0um),
+        "particles_10_0um": _optional_int(particles_10_0um),
     }
 
 
@@ -538,9 +546,9 @@ def build_device_status_document(
             "co2_ppm": int(reading["co2_ppm"]),
             "temperature_f": round(float(reading["temperature_f"]), 2),
             "humidity_percent": round(float(reading["humidity_percent"]), 2),
-            "pm2_5_ug_m3": int(reading["pm2_5_ug_m3"]),
-            "aqi_us": int(reading["aqi_us"]),
-            "aqi_category": str(reading["aqi_category"]),
+            "pm2_5_ug_m3": _optional_int(reading.get("pm2_5_ug_m3")),
+            "aqi_us": _optional_int(reading.get("aqi_us")),
+            "aqi_category": _optional_str(reading.get("aqi_category")),
         },
     }
     if config_version is not None:

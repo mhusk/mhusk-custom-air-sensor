@@ -490,6 +490,128 @@ export async function getReadingsHistoryWithSummary(
   };
 }
 
+export interface MultiRoomHistorySeries {
+  device_id: string;
+  location: string;
+  total_matching: number;
+  returned_count: number;
+  downsampled: boolean;
+  readings: AirQualityReading[];
+}
+
+export function groupMultiRoomHistorySeries(
+  readings: AirQualityReading[],
+  perDeviceLimit: number
+): MultiRoomHistorySeries[] {
+  const byDevice = new Map<string, AirQualityReading[]>();
+  for (const reading of readings) {
+    const list = byDevice.get(reading.device_id) ?? [];
+    list.push(reading);
+    byDevice.set(reading.device_id, list);
+  }
+
+  const series: MultiRoomHistorySeries[] = [];
+  for (const [deviceId, list] of byDevice.entries()) {
+    list.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const totalMatching = list.length;
+    const downsampled = totalMatching > perDeviceLimit;
+    const returned = downsampled ? downsampleReadings(list, perDeviceLimit) : list;
+    const latestLocation = list[list.length - 1]?.location ?? deviceId;
+    series.push({
+      device_id: deviceId,
+      location: latestLocation,
+      total_matching: totalMatching,
+      returned_count: returned.length,
+      downsampled,
+      readings: returned,
+    });
+  }
+
+  series.sort(
+    (a, b) =>
+      a.location.localeCompare(b.location) || a.device_id.localeCompare(b.device_id)
+  );
+  return series;
+}
+
+/**
+ * Fetches readings across all devices via a single `daily_rollups` range query
+ * and returns per-device series for multi-room chart overlays.
+ */
+export async function getMultiRoomReadingsHistoryWithSummary(
+  options: ReadingsHistoryOptions & { period?: SummaryPeriod } = {},
+  db: Firestore = getDb()
+): Promise<{
+  history: ReadingsHistoryResult;
+  summary: AirQualitySummaryResult;
+  series: MultiRoomHistorySeries[];
+}> {
+  const requestedHours = options.hours ?? DEFAULT_HISTORY_HOURS;
+  const clampedHours = Math.min(
+    Math.max(requestedHours, 1),
+    MAX_HISTORY_HOURS
+  );
+  const inferredPeriod: SummaryPeriod =
+    clampedHours <= 1
+      ? "1h"
+      : clampedHours <= 6
+        ? "6h"
+        : clampedHours <= 24
+          ? "24h"
+          : "7d";
+  const period = options.period ?? inferredPeriod;
+  const now = options.now ?? new Date();
+  const endDate = options.end_time
+    ? parseIsoDate(options.end_time, "end_time")
+    : now;
+  const startDate = options.start_time
+    ? parseIsoDate(options.start_time, "start_time")
+    : new Date(endDate.getTime() - clampedHours * 60 * 60 * 1000);
+
+  const perDeviceLimit = Math.min(
+    Math.max(Math.floor(options.limit ?? DEFAULT_HISTORY_LIMIT), 1),
+    200
+  );
+
+  const { readings, scanCapped } = await fetchReadingsWindowWithRollups(db, {
+    device_id: undefined,
+    location: options.location,
+    startDate,
+    endDate,
+    maxScanDocs: MAX_SUMMARY_SCAN_DOCS,
+    forceTailCheck: options.forceTailCheck,
+    now,
+  });
+
+  const series = groupMultiRoomHistorySeries(readings, perDeviceLimit);
+  const combinedReturned = series.flatMap((item) => item.readings);
+  const totalMatching = readings.length;
+
+  return {
+    history: {
+      window_start: startDate.toISOString(),
+      window_end: endDate.toISOString(),
+      filters: {
+        device_id: null,
+        location: options.location ?? null,
+      },
+      total_matching: totalMatching,
+      returned_count: combinedReturned.length,
+      downsampled: series.some((item) => item.downsampled),
+      scan_capped: scanCapped,
+      readings: combinedReturned,
+    },
+    summary: computeAirQualitySummaryFromReadings(readings, {
+      period,
+      windowStart: startDate,
+      windowEnd: endDate,
+      location: options.location,
+      scanCapped,
+    }),
+    series,
+  };
+}
+
 /**
  * Computes statistical aggregations (min, max, average, p95), threshold
  * exceedance counts, and notable spike episodes for a standard period.

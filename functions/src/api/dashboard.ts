@@ -12,6 +12,7 @@ import {
   getDeviceConfig,
   getFirmwareRelease,
   getLatestReading,
+  getMultiRoomReadingsHistoryWithSummary,
   getReadingsHistory,
   getReadingsHistoryWithSummary,
   getSensorStatus,
@@ -106,6 +107,8 @@ export function createFirestoreDashboardService(
     getReadingsHistory: (options) => getReadingsHistory(options, db),
     getAirQualitySummary: (options) => getAirQualitySummary(options, db),
     getReadingsHistoryWithSummary: (options) => getReadingsHistoryWithSummary(options, db),
+    getMultiRoomReadingsHistoryWithSummary: (options) =>
+      getMultiRoomReadingsHistoryWithSummary(options, db),
     getDeviceConfig: (deviceId) => getDeviceConfig(deviceId, db),
     listDeviceConfigs: () => listDeviceConfigs(db),
     updateDeviceConfig: (deviceId, input, updatedBy) =>

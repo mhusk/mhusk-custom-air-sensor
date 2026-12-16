@@ -34,7 +34,10 @@ import microcontroller
 import neopixel
 import rtc
 import wifi
-from adafruit_pm25.i2c import PM25_I2C
+try:
+    from adafruit_pm25.i2c import PM25_I2C
+except ImportError:
+    PM25_I2C = None
 from microcontroller import watchdog as wdt
 from watchdog import WatchDogMode
 
@@ -45,9 +48,11 @@ import wifi_portal
 from firestore_client import FirestoreClient, FirestoreError
 
 # Firmware & hardware constants
-FIRMWARE_VERSION = "1.3.5"
+FIRMWARE_VERSION = "1.4.0"
 SUPPORTS_HEALTH_CALLBACK = True
 SENSORS = ["SCD-40", "PMSA003I"]
+SENSORS_FULL = ["SCD-40", "PMSA003I"]
+SENSORS_SATELLITE = ["SCD-40"]
 SCD40_I2C_ADDR = 0x62
 PMSA003I_I2C_ADDR = 0x12
 
@@ -330,25 +335,29 @@ def scan_i2c_addresses(i2c):
         i2c.unlock()
 
 
+def active_sensors_for_hardware(pm25):
+    """Return the Firestore `sensors` list matching the detected I2C hardware."""
+    return list(SENSORS_FULL) if pm25 is not None else list(SENSORS_SATELLITE)
+
+
 def init_sensors(i2c):
-    """Verify both sensors on the STEMMA QT I2C bus and start SCD-40 measurements."""
+    """Require SCD-40 (0x62) on I2C and auto-detect optional PMSA003I (0x12)."""
     feed_watchdog()
     try:
         addresses = scan_i2c_addresses(i2c)
     except OSError as err:
         raise HardwareError("I2C bus scan failed: {}".format(err))
 
-    missing = []
     if SCD40_I2C_ADDR not in addresses:
-        missing.append("SCD-40 (0x62)")
-    if PMSA003I_I2C_ADDR not in addresses:
-        missing.append("PMSA003I (0x12)")
-    if missing:
         found_hex = [hex(a) for a in addresses]
         raise HardwareError(
-            "Missing I2C sensor(s): {} (found: {})".format(
-                ", ".join(missing), found_hex
-            )
+            "Missing I2C sensor(s): SCD-40 (0x62) (found: {})".format(found_hex)
+        )
+
+    has_pmsa = PMSA003I_I2C_ADDR in addresses
+    if has_pmsa and PM25_I2C is None:
+        raise HardwareError(
+            "PMSA003I detected on I2C (0x12) but adafruit_pm25 library is missing"
         )
 
     try:
@@ -361,11 +370,14 @@ def init_sensors(i2c):
             pass
         scd4x.start_periodic_measurement()
 
-        pm25 = PM25_I2C(i2c, reset_pin=None)
+        pm25 = PM25_I2C(i2c, reset_pin=None) if has_pmsa else None
     except Exception as err:
         raise HardwareError("Sensor initialization failed: {}".format(err))
 
-    print("[I2C] SCD-40 (0x62) and PMSA003I (0x12) initialized.")
+    if pm25 is not None:
+        print("[I2C] SCD-40 (0x62) and PMSA003I (0x12) initialized.")
+    else:
+        print("[I2C] Running in SCD-40 satellite mode (no PMSA003I detected).")
     return scd4x, pm25
 
 
@@ -443,9 +455,28 @@ def _read_pmsa003i(pm25, max_attempts=5):
     raise HardwareError("PMSA003I read failed after {} attempts: {}".format(max_attempts, last_err))
 
 
-def read_sensors(scd4x, pm25):
-    """Collect a combined snapshot from SCD-40 and PMSA003I and compute EPA AQI."""
+def read_sensors(scd4x, pm25=None):
+    """Collect a snapshot from SCD-40 and optional PMSA003I, keeping missing PM fields None."""
     co2_ppm, temp_c, temp_f, humidity = _read_scd40(scd4x)
+    if pm25 is None:
+        return {
+            "co2_ppm": co2_ppm,
+            "temperature_c": temp_c,
+            "temperature_f": temp_f,
+            "humidity_percent": humidity,
+            "pm1_0_ug_m3": None,
+            "pm2_5_ug_m3": None,
+            "pm10_0_ug_m3": None,
+            "aqi_us": None,
+            "aqi_category": None,
+            "particles_0_3um": None,
+            "particles_0_5um": None,
+            "particles_1_0um": None,
+            "particles_2_5um": None,
+            "particles_5_0um": None,
+            "particles_10_0um": None,
+        }
+
     pm_data = _read_pmsa003i(pm25)
     aqi_us, aqi_cat = aqi.calculate_aqi(pm_data["pm2_5_ug_m3"], pm_data["pm10_0_ug_m3"])
 
@@ -574,6 +605,7 @@ def main(on_healthy=None):
 
     scd4x = None
     pm25 = None
+    active_sensors = list(SENSORS_SATELLITE)
     pool = None
     client = None
     last_ntp_sync_ms = None
@@ -603,9 +635,10 @@ def main(on_healthy=None):
                 led.set(COLOR_BLUE)
 
             try:
-                # 1. Initialize or recover I2C sensors
-                if scd4x is None or pm25 is None:
+                # 1. Initialize or recover I2C sensors (pm25 stays None on SCD-40 satellites)
+                if scd4x is None:
                     scd4x, pm25 = init_sensors(i2c)
+                    active_sensors = active_sensors_for_hardware(pm25)
                     applied_scd40_offset = None
                     applied_scd40_altitude = None
 
@@ -837,7 +870,7 @@ def main(on_healthy=None):
                     location=location,
                     last_seen_at=ts,
                     firmware_version=FIRMWARE_VERSION,
-                    sensors=SENSORS,
+                    sensors=active_sensors,
                     reporting_interval_seconds=interval_seconds,
                     reading=reading,
                     config_version=active_config["config_version"],
@@ -869,9 +902,19 @@ def main(on_healthy=None):
                         print("[BOOT WARN] Health callback failed: {}".format(boot_err))
                     boot_confirmed = True
 
-                print(
-                    "[OK {}] cfg=v{} | ota={} | CO2={} ppm | Temp={:.1f}F ({:.1f}C) | RH={:.1f}% | "
+                pm_summary = (
                     "PM1.0={} PM2.5={} PM10={} ug/m3 | AQI={} ({})".format(
+                        reading["pm1_0_ug_m3"],
+                        reading["pm2_5_ug_m3"],
+                        reading["pm10_0_ug_m3"],
+                        reading["aqi_us"],
+                        reading["aqi_category"],
+                    )
+                    if reading["pm2_5_ug_m3"] is not None
+                    else "PM=N/A (SCD-40 satellite)"
+                )
+                print(
+                    "[OK {}] cfg=v{} | ota={} | CO2={} ppm | Temp={:.1f}F ({:.1f}C) | RH={:.1f}% | {}".format(
                         ts,
                         active_config["config_version"],
                         ota_status,
@@ -879,11 +922,7 @@ def main(on_healthy=None):
                         reading["temperature_f"],
                         reading["temperature_c"],
                         reading["humidity_percent"],
-                        reading["pm1_0_ug_m3"],
-                        reading["pm2_5_ug_m3"],
-                        reading["pm10_0_ug_m3"],
-                        reading["aqi_us"],
-                        reading["aqi_category"],
+                        pm_summary,
                     )
                 )
 
@@ -913,7 +952,7 @@ def main(on_healthy=None):
                             location=location,
                             last_seen_at=updating_ts,
                             firmware_version=FIRMWARE_VERSION,
-                            sensors=SENSORS,
+                            sensors=active_sensors,
                             reporting_interval_seconds=interval_seconds,
                             reading=reading,
                             config_version=active_config["config_version"],
@@ -957,7 +996,7 @@ def main(on_healthy=None):
                             location=location,
                             last_seen_at=err_ts,
                             firmware_version=FIRMWARE_VERSION,
-                            sensors=SENSORS,
+                            sensors=active_sensors,
                             reporting_interval_seconds=interval_seconds,
                             reading=reading,
                             config_version=active_config["config_version"],
@@ -991,6 +1030,7 @@ def main(on_healthy=None):
                 # Force re-scan and re-init on next attempt so unplug/replug self-heals.
                 scd4x = None
                 pm25 = None
+                active_sensors = list(SENSORS_SATELLITE)
                 applied_scd40_offset = None
                 applied_scd40_altitude = None
                 gc.collect()

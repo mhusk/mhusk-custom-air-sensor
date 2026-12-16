@@ -24,6 +24,7 @@ import type {
   FirmwareReleaseManifest,
   LatestReadingOptions,
   LatestReadingResult,
+  MultiRoomHistorySeries,
   ReadingHealthContext,
   ReadingsHistoryOptions,
   ReadingsHistoryResult,
@@ -55,6 +56,13 @@ export interface DashboardDataService {
   getReadingsHistoryWithSummary?: (
     options?: ReadingsHistoryOptions & { period?: SummaryPeriod }
   ) => Promise<{ history: ReadingsHistoryResult; summary: AirQualitySummaryResult }>;
+  getMultiRoomReadingsHistoryWithSummary?: (
+    options?: ReadingsHistoryOptions & { period?: SummaryPeriod }
+  ) => Promise<{
+    history: ReadingsHistoryResult;
+    summary: AirQualitySummaryResult;
+    series: MultiRoomHistorySeries[];
+  }>;
   getDeviceConfig: (deviceId: string) => Promise<DeviceConfig | null>;
   listDeviceConfigs: () => Promise<Record<string, DeviceConfig>>;
   updateDeviceConfig: (

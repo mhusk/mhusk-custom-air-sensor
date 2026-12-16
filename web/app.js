@@ -37,7 +37,14 @@ import {
   signInWithBearerToken,
   startWorkosLogin,
 } from "./auth.js";
-import { renderTrendChartCard } from "./charts.js";
+import { renderMultiSeriesChartCard, renderTrendChartCard } from "./charts.js";
+
+const ROOM_CHART_COLOR_VARS = [
+  "--chart-room-1",
+  "--chart-room-2",
+  "--chart-room-3",
+  "--chart-room-4",
+];
 
 // ============================================================================
 // Application State
@@ -112,6 +119,7 @@ const els = {
   lastRefreshed: document.getElementById("last-refreshed"),
   fleetSummaryPills: document.getElementById("fleet-summary-pills"),
   outdoorCardSlot: document.getElementById("outdoor-card-slot"),
+  wholeHouseSlot: document.getElementById("whole-house-slot"),
   deviceCards: document.getElementById("device-cards"),
 
   fleetMeta: document.getElementById("fleet-meta"),
@@ -141,6 +149,7 @@ const els = {
   settingsForm: document.getElementById("settings-form"),
   settingsSaveBtn: document.getElementById("settings-save-btn"),
   cfgLocation: document.getElementById("cfg-location"),
+  cfgFloor: document.getElementById("cfg-floor"),
   cfgInterval: document.getElementById("cfg-interval"),
   cfgTempOffset: document.getElementById("cfg-temp-offset"),
   cfgTempOffsetF: document.getElementById("cfg-temp-offset-f"),
@@ -612,6 +621,7 @@ function findReleaseByVersion(version) {
 }
 
 function toneForAqi(aqi) {
+  if (aqi == null || !Number.isFinite(Number(aqi))) return "neutral";
   if (aqi <= 50) return "good";
   if (aqi <= 100) return "warn";
   return "danger";
@@ -624,9 +634,19 @@ function toneForCo2Level(level) {
 }
 
 function toneForPm25Level(level) {
+  if (!level || level === "unavailable") return "neutral";
   if (level === "good") return "good";
   if (level === "moderate") return "warn";
   return "danger";
+}
+
+function isCo2OnlySatellite(device) {
+  if (!device) return false;
+  if (Array.isArray(device.sensors) && !device.sensors.includes("PMSA003I")) {
+    return true;
+  }
+  const latest = device.latest_reading;
+  return latest != null && latest.pm2_5_ug_m3 == null && latest.aqi_us == null;
 }
 
 function toneForHumidityLevel(level) {
@@ -929,8 +949,157 @@ function renderOutdoorCard() {
   els.outdoorCardSlot.append(card);
 }
 
+function renderWholeHouseBanner() {
+  if (!els.wholeHouseSlot) return;
+  els.wholeHouseSlot.replaceChildren();
+
+  const overview = state.overview;
+  const wh = overview?.whole_house;
+  const devices = overview?.devices || [];
+  if (devices.length < 2 || !wh || wh.reporting_room_count < 2) {
+    els.wholeHouseSlot.hidden = true;
+    return;
+  }
+
+  const card = document.createElement("article");
+  card.className = "whole-house-card";
+
+  const header = document.createElement("div");
+  header.className = "whole-house-card__header";
+
+  const titleWrap = document.createElement("div");
+  const title = document.createElement("h2");
+  title.className = "whole-house-card__title";
+  title.textContent = "Whole-House Snapshot";
+
+  const subParts = [
+    `${wh.reporting_room_count} rooms reporting`,
+    wh.co2_spread_ppm != null ? `${wh.co2_spread_ppm} ppm CO₂ spread` : null,
+    wh.temperature_spread_f != null ? `${wh.temperature_spread_f.toFixed(1)}°F temp spread` : null,
+    wh.pm2_5_spread_ug_m3 != null ? `${wh.pm2_5_spread_ug_m3.toFixed(1)} µg/m³ PM2.5 spread` : null,
+  ].filter(Boolean);
+  const sub = document.createElement("p");
+  sub.className = "whole-house-card__sub";
+  sub.textContent = subParts.join(" · ");
+  titleWrap.append(title, sub);
+
+  const actionsWrap = document.createElement("div");
+  actionsWrap.className = "pill-row";
+  if (state.selectedDeviceId !== "all") {
+    const compareBtn = document.createElement("button");
+    compareBtn.type = "button";
+    compareBtn.className = "btn btn--secondary";
+    compareBtn.textContent = "Compare All Rooms in Charts";
+    compareBtn.addEventListener("click", () => {
+      state.selectedDeviceId = "all";
+      renderDeviceCards();
+      loadCharts();
+    });
+    actionsWrap.append(compareBtn);
+  } else {
+    actionsWrap.append(createPill("Charts: Comparing All Rooms", "info"));
+  }
+
+  header.append(titleWrap, actionsWrap);
+  card.append(header);
+
+  const grid = document.createElement("div");
+  grid.className = "whole-house-grid";
+
+  const addSummaryTile = (label, valueText, subText) => {
+    const tile = document.createElement("div");
+    tile.className = "metric-tile";
+    const lbl = document.createElement("span");
+    lbl.className = "metric-tile__label";
+    lbl.textContent = label;
+    const val = document.createElement("div");
+    val.className = "metric-tile__value";
+    val.textContent = valueText;
+    const s = document.createElement("div");
+    s.className = "metric-tile__sub";
+    s.textContent = subText;
+    tile.append(lbl, val, s);
+    grid.append(tile);
+  };
+
+  addSummaryTile(
+    "Avg CO2",
+    wh.averages.co2_ppm != null ? `${Math.round(wh.averages.co2_ppm)} ppm` : "—",
+    wh.worst_co2_room && wh.freshest_co2_room
+      ? `Best: ${formatRoomName(wh.freshest_co2_room.location)} (${wh.freshest_co2_room.co2_ppm}) · High: ${formatRoomName(wh.worst_co2_room.location)} (${wh.worst_co2_room.co2_ppm})`
+      : "Across reporting nodes"
+  );
+
+  addSummaryTile(
+    "Avg PM2.5",
+    wh.averages.pm2_5_ug_m3 != null ? `${Number(wh.averages.pm2_5_ug_m3).toFixed(1)} µg/m³` : "—",
+    wh.pm_capable_room_count > 0
+      ? `Across ${wh.pm_capable_room_count} PM-capable hub${wh.pm_capable_room_count === 1 ? "" : "s"}`
+      : "No PM sensor active"
+  );
+
+  addSummaryTile(
+    "Avg Temp / Dew Pt",
+    wh.averages.temperature_f != null ? `${Number(wh.averages.temperature_f).toFixed(1)}°F` : "—",
+    wh.averages.dew_point_f != null
+      ? `Dew pt ${Number(wh.averages.dew_point_f).toFixed(1)}°F`
+      : "Indoor mean"
+  );
+
+  addSummaryTile(
+    "Avg Humidity",
+    wh.averages.humidity_percent != null ? `${Math.round(wh.averages.humidity_percent)}%` : "—",
+    wh.humidity_spread_percent != null
+      ? `${wh.humidity_spread_percent.toFixed(1)}% room-to-room spread`
+      : "Indoor mean"
+  );
+
+  card.append(grid);
+
+  if (Array.isArray(wh.floors) && wh.floors.length > 0) {
+    const floorsWrap = document.createElement("div");
+    floorsWrap.className = "whole-house-floors";
+    const lbl = document.createElement("span");
+    lbl.textContent = "Floors:";
+    floorsWrap.append(lbl);
+    for (const floor of wh.floors) {
+      const chip = document.createElement("span");
+      chip.className = "whole-house-floor-chip";
+      const parts = [
+        formatRoomName(floor.floor),
+        floor.avg_co2_ppm != null ? `${floor.avg_co2_ppm} ppm` : null,
+        floor.avg_temperature_f != null ? `${floor.avg_temperature_f.toFixed(1)}°F` : null,
+        floor.avg_pm2_5_ug_m3 != null ? `${floor.avg_pm2_5_ug_m3.toFixed(1)} µg/m³` : null,
+      ].filter(Boolean);
+      chip.textContent = parts.join(" · ");
+      floorsWrap.append(chip);
+    }
+    card.append(floorsWrap);
+  }
+
+  const dilutions = overview?.dilution_opportunities || [];
+  for (const opp of dilutions) {
+    const callout = document.createElement("div");
+    callout.className = "dilution-callout dilution-callout--good";
+    callout.append(createPill("0 Energy Tax", "good"), document.createTextNode(opp.summary));
+    card.append(callout);
+  }
+
+  const pmGradients = overview?.pm_gradients || [];
+  for (const grad of pmGradients) {
+    const callout = document.createElement("div");
+    callout.className = "dilution-callout dilution-callout--warn";
+    callout.append(createPill("PM2.5 Gradient", "warn"), document.createTextNode(grad.summary));
+    card.append(callout);
+  }
+
+  els.wholeHouseSlot.append(card);
+  els.wholeHouseSlot.hidden = false;
+}
+
 function renderDeviceCards() {
   renderOutdoorCard();
+  renderWholeHouseBanner();
   const overview = state.overview;
   els.deviceCards.replaceChildren();
   els.fleetSummaryPills.replaceChildren();
@@ -957,6 +1126,12 @@ function renderDeviceCards() {
 
   // Update multi-device selector for charts
   els.deviceFilterSelect.replaceChildren();
+  if (overview.devices.length >= 2) {
+    const allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = `Compare All Rooms (${overview.devices.length})`;
+    els.deviceFilterSelect.append(allOpt);
+  }
   for (const item of overview.devices) {
     const opt = document.createElement("option");
     opt.value = item.device.device_id;
@@ -1010,6 +1185,10 @@ function renderDeviceCards() {
       badges.append(createPill("Local defaults", "neutral"));
     }
 
+    if (isCo2OnlySatellite(device)) {
+      badges.append(createPill("CO₂ Satellite", "info"));
+    }
+
     if (item.ota_rollout_status && item.ota_rollout_status !== "up_to_date") {
       const otaMeta = describeOtaStatus(item.ota_rollout_status);
       badges.append(createPill(otaMeta.label, otaMeta.tone, otaMeta.withDot));
@@ -1018,9 +1197,10 @@ function renderDeviceCards() {
     top.append(idWrap, badges);
     card.append(top);
 
-    // 4 Hero Metrics
+    // Hero Metrics (4 tiles for full hubs; 3 tiles for CO2-only satellites)
+    const satelliteMode = isCo2OnlySatellite(device);
     const grid = document.createElement("div");
-    grid.className = "metrics-grid";
+    grid.className = satelliteMode ? "metrics-grid metrics-grid--satellite" : "metrics-grid";
 
     const buildTile = (label, valueText, unitText, subText, pillTone) => {
       const tile = document.createElement("div");
@@ -1053,30 +1233,64 @@ function renderDeviceCards() {
     };
 
     if (latest) {
-      grid.append(
-        buildTile("US AQI", String(Math.round(latest.aqi_us)), "", latest.aqi_category, toneForAqi(latest.aqi_us)),
-        buildTile(
-          "CO2",
-          String(Math.round(latest.co2_ppm)),
-          "ppm",
-          health ? health.co2_level.replace("_", " ") : "—",
-          health ? toneForCo2Level(health.co2_level) : "neutral"
-        ),
-        buildTile(
-          "PM2.5",
-          Number(latest.pm2_5_ug_m3).toFixed(1),
-          "µg/m³",
-          health ? health.pm2_5_level.replace("_", " ") : "—",
-          health ? toneForPm25Level(health.pm2_5_level) : "neutral"
-        ),
-        buildTile(
-          "Temp / RH",
-          `${Number(latest.temperature_f).toFixed(1)}°F`,
-          `${Math.round(latest.humidity_percent)}%`,
-          health ? health.humidity_level : "—",
-          health ? toneForHumidityLevel(health.humidity_level) : "neutral"
-        )
-      );
+      if (satelliteMode && latest.pm2_5_ug_m3 == null && latest.aqi_us == null) {
+        grid.append(
+          buildTile(
+            "CO2",
+            String(Math.round(latest.co2_ppm)),
+            "ppm",
+            health ? health.co2_level.replace("_", " ") : "—",
+            health ? toneForCo2Level(health.co2_level) : "neutral"
+          ),
+          buildTile(
+            "Temperature",
+            `${Number(latest.temperature_f).toFixed(1)}°F`,
+            "",
+            "SCD-40 ambient",
+            null
+          ),
+          buildTile(
+            "Humidity",
+            `${Math.round(latest.humidity_percent)}%`,
+            "",
+            health ? health.humidity_level : "—",
+            health ? toneForHumidityLevel(health.humidity_level) : "neutral"
+          )
+        );
+      } else {
+        const hasAqi = latest.aqi_us != null;
+        const hasPm25 = latest.pm2_5_ug_m3 != null;
+        grid.append(
+          buildTile(
+            "US AQI",
+            hasAqi ? String(Math.round(latest.aqi_us)) : "—",
+            "",
+            hasAqi && latest.aqi_category ? latest.aqi_category : "Unavailable",
+            hasAqi ? toneForAqi(latest.aqi_us) : "neutral"
+          ),
+          buildTile(
+            "CO2",
+            String(Math.round(latest.co2_ppm)),
+            "ppm",
+            health ? health.co2_level.replace("_", " ") : "—",
+            health ? toneForCo2Level(health.co2_level) : "neutral"
+          ),
+          buildTile(
+            "PM2.5",
+            hasPm25 ? Number(latest.pm2_5_ug_m3).toFixed(1) : "—",
+            hasPm25 ? "µg/m³" : "",
+            health ? health.pm2_5_level.replace("_", " ") : "—",
+            health ? toneForPm25Level(health.pm2_5_level) : "neutral"
+          ),
+          buildTile(
+            "Temp / RH",
+            `${Number(latest.temperature_f).toFixed(1)}°F`,
+            `${Math.round(latest.humidity_percent)}%`,
+            health ? health.humidity_level : "—",
+            health ? toneForHumidityLevel(health.humidity_level) : "neutral"
+          )
+        );
+      }
     } else {
       grid.append(buildTile("Telemetry", "—", "", "Waiting for first reading", "neutral"));
     }
@@ -1143,9 +1357,12 @@ function renderDeviceCards() {
       notes.className = "device-card__notes";
       const co2Note = document.createElement("div");
       co2Note.textContent = `CO2: ${health.co2_note}`;
-      const pmNote = document.createElement("div");
-      pmNote.textContent = `PM2.5: ${health.pm2_5_note}`;
-      notes.append(co2Note, pmNote);
+      notes.append(co2Note);
+      if (health.pm2_5_level !== "unavailable") {
+        const pmNote = document.createElement("div");
+        pmNote.textContent = `PM2.5: ${health.pm2_5_note}`;
+        notes.append(pmNote);
+      }
       card.append(notes);
     }
 
@@ -1163,6 +1380,7 @@ function renderDeviceCards() {
 
     const specStrings = [
       `FW v${device.firmware_version}`,
+      desired?.floor ? `Floor: ${formatRoomName(desired.floor)}` : null,
       `Every ${activeInterval}s`,
       activeOffset !== null && activeOffset !== undefined ? `Offset ${Number(activeOffset).toFixed(1)}°C` : null,
       activeAltitude !== null && activeAltitude !== undefined ? `Alt ${activeAltitude}m` : null,
@@ -1212,11 +1430,18 @@ function renderCharts() {
   const payload = state.historyPayload;
   if (!payload) return;
 
-  const { history, summary, outdoor_history: outdoorHistory = [] } = payload;
+  const { history, summary, outdoor_history: outdoorHistory = [], series: multiSeries } = payload;
   const readings = history?.readings || [];
   const metrics = summary?.metrics || null;
 
-  const deviceLabel = state.selectedDeviceId ? ` · ${state.selectedDeviceId}` : "";
+  const isMultiRoomMode =
+    state.selectedDeviceId === "all" && Array.isArray(multiSeries) && multiSeries.length > 0;
+
+  const deviceLabel = isMultiRoomMode
+    ? ` · All ${multiSeries.length} rooms`
+    : state.selectedDeviceId
+      ? ` · ${state.selectedDeviceId}`
+      : "";
   const returnedCount = history?.returned_count ?? readings.length;
   const totalMatching = history?.total_matching ?? readings.length;
   const sampleNote = history?.downsampled
@@ -1228,78 +1453,162 @@ function renderCharts() {
       : "";
   els.trendsMeta.textContent = `Last ${state.period}${deviceLabel} · ${sampleNote}${outdoorNote}`;
 
-  renderTrendChartCard(els.chartsGrid, {
-    id: "co2",
-    title: "CO2 Concentration",
-    unit: "ppm",
-    colorVar: "--chart-co2",
-    decimals: 0,
-    hours: state.hours,
-    readings,
-    field: "co2_ppm",
-    stats: metrics?.co2_ppm ?? null,
-    domainOptions: { minFloor: 350, suggestedMin: 400, suggestedMax: 1100 },
-    thresholds: [
-      { value: 1000, label: "1000 ppm elevated", tone: "warn" },
-      { value: 1400, label: "1400 ppm poor", tone: "danger" },
-    ],
-  });
+  if (isMultiRoomMode) {
+    const coloredSeries = multiSeries.map((entry, idx) => ({
+      id: entry.device_id,
+      label: formatRoomName(entry.location),
+      colorVar: ROOM_CHART_COLOR_VARS[idx % ROOM_CHART_COLOR_VARS.length],
+      readings: entry.readings || [],
+    }));
+    const pmCapableSeries = coloredSeries.filter((entry) =>
+      entry.readings.some((r) => r.pm2_5_ug_m3 != null)
+    );
 
-  renderTrendChartCard(els.chartsGrid, {
-    id: "pm25",
-    title: "Fine Particles (PM2.5)",
-    unit: "µg/m³",
-    colorVar: "--chart-pm25",
-    decimals: 1,
-    hours: state.hours,
-    readings,
-    field: "pm2_5_ug_m3",
-    stats: metrics?.pm2_5_ug_m3 ?? null,
-    domainOptions: { minFloor: 0, suggestedMin: 0, suggestedMax: 12 },
-    thresholds: [
-      { value: 9.0, label: "9.0 EPA Good", tone: "warn" },
-      { value: 35.4, label: "35.4 USG", tone: "danger" },
-    ],
-    overlay:
-      outdoorHistory.length > 0
-        ? { label: "Outdoor", readings: outdoorHistory, field: "pm2_5_ug_m3" }
-        : null,
-  });
+    renderMultiSeriesChartCard(els.chartsGrid, {
+      id: "co2",
+      title: "CO2 Concentration",
+      unit: "ppm",
+      decimals: 0,
+      hours: state.hours,
+      series: coloredSeries,
+      field: "co2_ppm",
+      domainOptions: { minFloor: 350, suggestedMin: 400, suggestedMax: 1100 },
+      thresholds: [
+        { value: 1000, label: "1000 ppm elevated", tone: "warn" },
+        { value: 1400, label: "1400 ppm poor", tone: "danger" },
+      ],
+    });
 
-  renderTrendChartCard(els.chartsGrid, {
-    id: "temp",
-    title: "Temperature",
-    unit: "°F",
-    colorVar: "--chart-temp",
-    decimals: 1,
-    hours: state.hours,
-    readings,
-    field: "temperature_f",
-    stats: metrics?.temperature_f ?? null,
-    domainOptions: { suggestedMin: 64, suggestedMax: 76 },
-    overlay:
-      outdoorHistory.length > 0
-        ? { label: "Outdoor", readings: outdoorHistory, field: "temperature_f" }
-        : null,
-  });
+    renderMultiSeriesChartCard(els.chartsGrid, {
+      id: "pm25",
+      title: "Fine Particles (PM2.5)",
+      unit: "µg/m³",
+      decimals: 1,
+      hours: state.hours,
+      series: pmCapableSeries,
+      field: "pm2_5_ug_m3",
+      domainOptions: { minFloor: 0, suggestedMin: 0, suggestedMax: 12 },
+      thresholds: [
+        { value: 9.0, label: "9.0 EPA Good", tone: "warn" },
+        { value: 35.4, label: "35.4 USG", tone: "danger" },
+      ],
+      emptyMessage: "No PM2.5 readings from PM-capable hubs in this window.",
+      overlay:
+        outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "pm2_5_ug_m3" }
+          : null,
+    });
 
-  renderTrendChartCard(els.chartsGrid, {
-    id: "humidity",
-    title: "Relative Humidity",
-    unit: "% RH",
-    colorVar: "--chart-hum",
-    decimals: 1,
-    hours: state.hours,
-    readings,
-    field: "humidity_percent",
-    stats: metrics?.humidity_percent ?? null,
-    domainOptions: { minFloor: 0, suggestedMin: 25, suggestedMax: 60 },
-    idealBand: { min: 30, max: 50, label: "30–50% ideal" },
-    overlay:
-      outdoorHistory.length > 0
-        ? { label: "Outdoor", readings: outdoorHistory, field: "humidity_percent" }
-        : null,
-  });
+    renderMultiSeriesChartCard(els.chartsGrid, {
+      id: "temp",
+      title: "Temperature",
+      unit: "°F",
+      decimals: 1,
+      hours: state.hours,
+      series: coloredSeries,
+      field: "temperature_f",
+      domainOptions: { suggestedMin: 64, suggestedMax: 76 },
+      overlay:
+        outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "temperature_f" }
+          : null,
+    });
+
+    renderMultiSeriesChartCard(els.chartsGrid, {
+      id: "humidity",
+      title: "Relative Humidity",
+      unit: "% RH",
+      decimals: 1,
+      hours: state.hours,
+      series: coloredSeries,
+      field: "humidity_percent",
+      domainOptions: { minFloor: 0, suggestedMin: 25, suggestedMax: 60 },
+      idealBand: { min: 30, max: 50, label: "30–50% ideal" },
+      overlay:
+        outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "humidity_percent" }
+          : null,
+    });
+  } else {
+    renderTrendChartCard(els.chartsGrid, {
+      id: "co2",
+      title: "CO2 Concentration",
+      unit: "ppm",
+      colorVar: "--chart-co2",
+      decimals: 0,
+      hours: state.hours,
+      readings,
+      field: "co2_ppm",
+      stats: metrics?.co2_ppm ?? null,
+      domainOptions: { minFloor: 350, suggestedMin: 400, suggestedMax: 1100 },
+      thresholds: [
+        { value: 1000, label: "1000 ppm elevated", tone: "warn" },
+        { value: 1400, label: "1400 ppm poor", tone: "danger" },
+      ],
+    });
+
+    const selectedItem = findOverviewDevice(state.selectedDeviceId);
+    const selectedIsSatellite = isCo2OnlySatellite(selectedItem?.device);
+
+    renderTrendChartCard(els.chartsGrid, {
+      id: "pm25",
+      title: "Fine Particles (PM2.5)",
+      unit: "µg/m³",
+      colorVar: "--chart-pm25",
+      decimals: 1,
+      hours: state.hours,
+      readings,
+      field: "pm2_5_ug_m3",
+      stats: metrics?.pm2_5_ug_m3 ?? null,
+      domainOptions: { minFloor: 0, suggestedMin: 0, suggestedMax: 12 },
+      thresholds: [
+        { value: 9.0, label: "9.0 EPA Good", tone: "warn" },
+        { value: 35.4, label: "35.4 USG", tone: "danger" },
+      ],
+      emptyMessage: selectedIsSatellite
+        ? "Not measured on this CO₂-only satellite (no PMSA003I sensor)."
+        : undefined,
+      overlay:
+        !selectedIsSatellite && outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "pm2_5_ug_m3" }
+          : null,
+    });
+
+    renderTrendChartCard(els.chartsGrid, {
+      id: "temp",
+      title: "Temperature",
+      unit: "°F",
+      colorVar: "--chart-temp",
+      decimals: 1,
+      hours: state.hours,
+      readings,
+      field: "temperature_f",
+      stats: metrics?.temperature_f ?? null,
+      domainOptions: { suggestedMin: 64, suggestedMax: 76 },
+      overlay:
+        outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "temperature_f" }
+          : null,
+    });
+
+    renderTrendChartCard(els.chartsGrid, {
+      id: "humidity",
+      title: "Relative Humidity",
+      unit: "% RH",
+      colorVar: "--chart-hum",
+      decimals: 1,
+      hours: state.hours,
+      readings,
+      field: "humidity_percent",
+      stats: metrics?.humidity_percent ?? null,
+      domainOptions: { minFloor: 0, suggestedMin: 25, suggestedMax: 60 },
+      idealBand: { min: 30, max: 50, label: "30–50% ideal" },
+      overlay:
+        outdoorHistory.length > 0
+          ? { label: "Outdoor", readings: outdoorHistory, field: "humidity_percent" }
+          : null,
+    });
+  }
 
   // Render notable spikes panel
   const spikes = summary?.notable_spikes || [];
@@ -1808,6 +2117,7 @@ function openSettingsDrawer(item) {
   // Reset form validation state first, then populate from desired_config (falling back to reported)
   els.settingsForm.reset();
   els.cfgLocation.value = desired?.location ?? device.location ?? "home-office";
+  els.cfgFloor.value = desired?.floor ?? "";
   els.cfgInterval.value = String(
     desired?.reporting_interval_seconds ?? device.reporting_interval_seconds ?? 300
   );
@@ -1838,8 +2148,10 @@ async function handleSettingsSubmit(event) {
     return;
   }
 
+  const floorRaw = els.cfgFloor.value.trim();
   const payload = {
     location: els.cfgLocation.value.trim(),
+    floor: floorRaw === "" ? null : floorRaw,
     reporting_interval_seconds: Math.round(Number(els.cfgInterval.value)),
     temperature_offset_c: Math.round(Number(els.cfgTempOffset.value) * 100) / 100,
     altitude_m: Math.round(Number(els.cfgAltitude.value)),
@@ -2175,9 +2487,13 @@ async function refreshOverviewOnly({ forceRefresh = true, silentBanner = true } 
     }
     state.overview = overview;
     const devices = overview?.devices || [];
-    if (
-      !state.selectedDeviceId ||
-      !devices.some((d) => d.device?.device_id === state.selectedDeviceId)
+    const keepAllSelection = state.selectedDeviceId === "all" && devices.length >= 2;
+    if (!state.selectedDeviceId && devices.length >= 2) {
+      state.selectedDeviceId = "all";
+    } else if (
+      !keepAllSelection &&
+      (!state.selectedDeviceId ||
+        !devices.some((d) => d.device?.device_id === state.selectedDeviceId))
     ) {
       state.selectedDeviceId = devices[0]?.device?.device_id ?? null;
     }
@@ -2232,9 +2548,13 @@ async function refreshDashboard({ silentBanner = false, forceRefresh = false } =
     }
 
     const devices = overview?.devices || [];
-    if (
-      !state.selectedDeviceId ||
-      !devices.some((d) => d.device?.device_id === state.selectedDeviceId)
+    const keepAllSelection = state.selectedDeviceId === "all" && devices.length >= 2;
+    if (!state.selectedDeviceId && devices.length >= 2) {
+      state.selectedDeviceId = "all";
+    } else if (
+      !keepAllSelection &&
+      (!state.selectedDeviceId ||
+        !devices.some((d) => d.device?.device_id === state.selectedDeviceId))
     ) {
       state.selectedDeviceId = devices[0]?.device?.device_id ?? null;
     }
@@ -2357,7 +2677,7 @@ function locationSlugOrUndefined(location) {
 
 function inferPlaybookGoal(reading) {
   const co2 = Number(reading?.co2_ppm);
-  const pm = Number(reading?.pm2_5_ug_m3);
+  const pm = reading?.pm2_5_ug_m3 != null ? Number(reading.pm2_5_ug_m3) : Number.NaN;
   const co2High = Number.isFinite(co2) && co2 > 1000;
   const pmHigh = Number.isFinite(pm) && pm > 9;
   if (co2High && pmHigh) return "balanced";

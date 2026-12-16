@@ -2,10 +2,13 @@ import type { ServerResponse } from "node:http";
 
 import {
   assessReadingHealth,
+  compareRoomsFromSnapshots,
+  groupMultiRoomHistorySeries,
   type AirQualityReading,
   type AirQualitySummaryResult,
   type DeviceConfig,
   type DeviceStatus,
+  type MultiRoomHistorySeries,
   type ReadingHealthContext,
   type ReadingsHistoryResult,
   type SummaryPeriod,
@@ -168,6 +171,12 @@ export async function handleOverviewRoute(
     };
   }
 
+  const multiRoomComparison = compareRoomsFromSnapshots(
+    statusResult.devices,
+    configMap,
+    { checkedAt: statusResult.checked_at }
+  );
+
   const payload = {
     checked_at: statusResult.checked_at,
     stale_threshold_minutes: statusResult.stale_threshold_minutes,
@@ -175,6 +184,9 @@ export async function handleOverviewRoute(
     online_count: statusResult.online_count,
     stale_or_offline_count: statusResult.stale_or_offline_count,
     devices: items,
+    whole_house: multiRoomComparison.whole_house,
+    dilution_opportunities: multiRoomComparison.dilution_opportunities,
+    pm_gradients: multiRoomComparison.pm_gradients,
     site_config: siteConfig,
     outdoor_latest: outdoorLatest,
     ventilation_forecast: ventilationForecast,
@@ -262,6 +274,9 @@ export async function handleReadingsHistoryRoute(
     }
   }
 
+  const isAllDevices = deviceId === "all";
+  const effectiveDeviceId = isAllDevices ? undefined : deviceId;
+
   const forceTailCheck = Boolean(cacheOpts.bypassCache);
   const outdoorPromise = service.getOutdoorReadingsHistory
     ? service.getOutdoorReadingsHistory(hours, limit, { forceTailCheck })
@@ -270,14 +285,30 @@ export async function handleReadingsHistoryRoute(
   let history: ReadingsHistoryResult;
   let summary: AirQualitySummaryResult;
   let outdoorHistory: OutdoorReading[];
+  let series: MultiRoomHistorySeries[] | undefined;
 
-  if (service.getReadingsHistoryWithSummary) {
+  if (isAllDevices && service.getMultiRoomReadingsHistoryWithSummary) {
+    const [combined, outdoor] = await Promise.all([
+      service.getMultiRoomReadingsHistoryWithSummary({
+        hours,
+        limit,
+        period: summaryPeriod,
+        location,
+        forceTailCheck,
+      }),
+      outdoorPromise,
+    ]);
+    history = combined.history;
+    summary = combined.summary;
+    series = combined.series;
+    outdoorHistory = outdoor;
+  } else if (service.getReadingsHistoryWithSummary) {
     const [combined, outdoor] = await Promise.all([
       service.getReadingsHistoryWithSummary({
         hours,
         limit,
         period: summaryPeriod,
-        device_id: deviceId,
+        device_id: effectiveDeviceId,
         location,
         forceTailCheck,
       }),
@@ -286,18 +317,21 @@ export async function handleReadingsHistoryRoute(
     history = combined.history;
     summary = combined.summary;
     outdoorHistory = outdoor;
+    if (isAllDevices) {
+      series = groupMultiRoomHistorySeries(history.readings, Math.min(limit, 200));
+    }
   } else {
     const [hist, sum, outdoor] = await Promise.all([
       service.getReadingsHistory({
         hours,
         limit,
-        device_id: deviceId,
+        device_id: effectiveDeviceId,
         location,
         forceTailCheck,
       }),
       service.getAirQualitySummary({
         period: summaryPeriod,
-        device_id: deviceId,
+        device_id: effectiveDeviceId,
         location,
         forceTailCheck,
       }),
@@ -306,13 +340,24 @@ export async function handleReadingsHistoryRoute(
     history = hist;
     summary = sum;
     outdoorHistory = outdoor;
+    if (isAllDevices) {
+      series = groupMultiRoomHistorySeries(history.readings, Math.min(limit, 200));
+    }
   }
 
-  const payload = {
-    history,
-    summary,
-    outdoor_history: outdoorHistory,
-  };
+  const payload = isAllDevices
+    ? {
+        mode: "all" as const,
+        history,
+        summary,
+        series: series ?? [],
+        outdoor_history: outdoorHistory,
+      }
+    : {
+        history,
+        summary,
+        outdoor_history: outdoorHistory,
+      };
   cacheOpts.cache?.set(cacheKey, payload, HISTORY_CACHE_TTL_MS);
   sendJson(res, 200, payload);
 }

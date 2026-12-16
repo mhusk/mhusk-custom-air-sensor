@@ -1891,6 +1891,208 @@ def run_live_publish(settings_path):
     )
 
 
+def run_mixed_fleet_v140_tests():
+    """Verify v1.4.0 mixed-fleet null serialization and auto-detection in app.py."""
+    import types
+
+    ts = firestore_client.format_utc_timestamp()
+    nullable_keys = (
+        "pm1_0_ug_m3",
+        "pm2_5_ug_m3",
+        "pm10_0_ug_m3",
+        "aqi_us",
+        "aqi_category",
+        "particles_0_3um",
+        "particles_0_5um",
+        "particles_1_0um",
+        "particles_2_5um",
+        "particles_5_0um",
+        "particles_10_0um",
+    )
+
+    sat_reading = firestore_client.build_reading_document(
+        device_id="feather-s3-03",
+        location="living-room",
+        timestamp=ts,
+        co2_ppm=685,
+        temperature_c=21.2,
+        temperature_f=70.16,
+        humidity_percent=43.5,
+        pm1_0_ug_m3=None,
+        pm2_5_ug_m3=None,
+        pm10_0_ug_m3=None,
+        aqi_us=None,
+        aqi_category=None,
+        particles_0_3um=None,
+        particles_0_5um=None,
+        particles_1_0um=None,
+        particles_2_5um=None,
+        particles_5_0um=None,
+        particles_10_0um=None,
+    )
+    sat_fields = firestore_client.encode_firestore_fields(
+        sat_reading, timestamp_fields=("timestamp",)
+    )
+    assert len(sat_fields) == 18
+    for key in nullable_keys:
+        assert sat_fields[key] == {"nullValue": None}, f"Expected nullValue for {key}"
+
+    sat_device_doc = firestore_client.build_device_status_document(
+        device_id="feather-s3-03",
+        location="living-room",
+        last_seen_at=ts,
+        firmware_version="1.4.0",
+        sensors=["SCD-40"],
+        reporting_interval_seconds=300,
+        reading=sat_reading,
+    )
+    sat_device_fields = firestore_client.encode_firestore_fields(
+        sat_device_doc, timestamp_fields=("last_seen_at",)
+    )
+    assert sat_device_fields["sensors"] == {
+        "arrayValue": {"values": [{"stringValue": "SCD-40"}]}
+    }
+    sat_latest = sat_device_fields["latest_reading"]["mapValue"]["fields"]
+    assert sat_latest["pm2_5_ug_m3"] == {"nullValue": None}
+    assert sat_latest["aqi_us"] == {"nullValue": None}
+    assert sat_latest["aqi_category"] == {"nullValue": None}
+
+    # Stub CircuitPython hardware modules and import firmware/app.py cleanly.
+    stub_names = (
+        "adafruit_connection_manager",
+        "adafruit_ntp",
+        "adafruit_requests",
+        "adafruit_scd4x",
+        "board",
+        "microcontroller",
+        "neopixel",
+        "rtc",
+        "wifi",
+        "adafruit_pm25",
+        "adafruit_pm25.i2c",
+        "watchdog",
+        "app",
+    )
+    saved_modules = {name: sys.modules.get(name) for name in stub_names}
+
+    class _FakeSCD4X:
+        def __init__(self, _i2c):
+            self.data_ready = True
+            self.CO2 = 712
+            self.temperature = 21.5
+            self.relative_humidity = 46.2
+
+        def stop_periodic_measurement(self):
+            pass
+
+        def start_periodic_measurement(self):
+            pass
+
+    class _FakePM25I2C:
+        def __init__(self, _i2c, reset_pin=None):
+            self.reset_pin = reset_pin
+
+        def read(self):
+            return {
+                "pm10 env": 2,
+                "pm25 env": 4,
+                "pm100 env": 6,
+                "particles 03um": 120,
+                "particles 05um": 40,
+                "particles 10um": 10,
+                "particles 25um": 2,
+                "particles 50um": 0,
+                "particles 100um": 0,
+            }
+
+    class _FakeI2C:
+        def __init__(self, addresses):
+            self._addresses = list(addresses)
+
+        def try_lock(self):
+            return True
+
+        def scan(self):
+            return list(self._addresses)
+
+        def unlock(self):
+            pass
+
+    try:
+        for mod_name in (
+            "adafruit_connection_manager",
+            "adafruit_ntp",
+            "adafruit_requests",
+            "board",
+            "rtc",
+            "wifi",
+            "neopixel",
+        ):
+            sys.modules[mod_name] = types.ModuleType(mod_name)
+
+        scd_mod = types.ModuleType("adafruit_scd4x")
+        scd_mod.SCD4X = _FakeSCD4X
+        sys.modules["adafruit_scd4x"] = scd_mod
+
+        pm_pkg = types.ModuleType("adafruit_pm25")
+        pm_i2c_mod = types.ModuleType("adafruit_pm25.i2c")
+        pm_i2c_mod.PM25_I2C = _FakePM25I2C
+        sys.modules["adafruit_pm25"] = pm_pkg
+        sys.modules["adafruit_pm25.i2c"] = pm_i2c_mod
+
+        mc_mod = types.ModuleType("microcontroller")
+        mc_mod.watchdog = None
+        sys.modules["microcontroller"] = mc_mod
+
+        wd_mod = types.ModuleType("watchdog")
+        wd_mod.WatchDogMode = types.SimpleNamespace(RESET=1)
+        sys.modules["watchdog"] = wd_mod
+
+        sys.modules.pop("app", None)
+        import app  # noqa: E402
+
+        assert app.FIRMWARE_VERSION == "1.4.0", f"Expected 1.4.0, got {app.FIRMWARE_VERSION}"
+
+        # 1. Full hub: SCD-40 + PMSA003I present
+        scd_full, pm_full = app.init_sensors(_FakeI2C([0x62, 0x12]))
+        assert scd_full is not None and pm_full is not None
+        assert app.active_sensors_for_hardware(pm_full) == ["SCD-40", "PMSA003I"]
+
+        # 2. Satellite: SCD-40 only
+        scd_sat, pm_sat = app.init_sensors(_FakeI2C([0x62]))
+        assert scd_sat is not None and pm_sat is None
+        assert app.active_sensors_for_hardware(pm_sat) == ["SCD-40"]
+
+        # 3. Missing SCD-40 raises HardwareError
+        try:
+            app.init_sensors(_FakeI2C([0x12]))
+            raise AssertionError("Expected HardwareError when SCD-40 is missing")
+        except app.HardwareError:
+            pass
+
+        # 4. read_sensors in satellite mode leaves all 11 PM/AQI fields None
+        sat_sample = app.read_sensors(scd_sat, None)
+        assert sat_sample["co2_ppm"] == 712
+        assert abs(sat_sample["temperature_c"] - 21.5) < 1e-6
+        assert abs(sat_sample["humidity_percent"] - 46.2) < 1e-6
+        for key in nullable_keys:
+            assert sat_sample[key] is None, f"Expected None for satellite {key}"
+
+        # 5. read_sensors in full-hub mode populates PM & AQI
+        full_sample = app.read_sensors(scd_full, pm_full)
+        assert full_sample["pm2_5_ug_m3"] == 4
+        assert isinstance(full_sample["aqi_us"], int)
+        assert full_sample["aqi_category"] == "Good"
+    finally:
+        for name, orig in saved_modules.items():
+            if orig is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = orig
+
+    print("[PASS] Mixed-fleet v1.4.0 auto-detection and null-serialization tests passed.")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Validate EPA AQI math and Firestore REST client locally."
@@ -1921,6 +2123,7 @@ def main():
     run_wifi_portal_phase1_tests()
     run_wifi_portal_phase2_tests()
     run_wifi_qr_generator_tests()
+    run_mixed_fleet_v140_tests()
 
     if args.fetch_config:
         run_live_fetch_config(args.settings)

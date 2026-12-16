@@ -15,6 +15,8 @@ import {
   DEFAULT_HISTORY_LIMIT,
   MAX_HISTORY_HOURS,
   MAX_HISTORY_LIMIT,
+  compareRooms,
+  compareRoomsFromSnapshots,
   getAirQualitySummary,
   getDb,
   getLatestReading,
@@ -22,6 +24,7 @@ import {
   getSensorStatus,
   type AirQualitySummaryOptions,
   type AirQualitySummaryResult,
+  type CompareRoomsResult,
   type LatestReadingOptions,
   type LatestReadingResult,
   type ReadingsHistoryOptions,
@@ -69,6 +72,7 @@ export interface AirQualityDataService {
   getReadingsHistory(options?: ReadingsHistoryOptions): Promise<ReadingsHistoryResult>;
   getAirQualitySummary(options: AirQualitySummaryOptions): Promise<AirQualitySummaryResult>;
   getSensorStatus(options?: SensorStatusOptions): Promise<SensorStatusResult>;
+  compareRooms?: (options?: { now?: Date }) => Promise<CompareRoomsResult>;
   getLatestOutdoorReading?: () => Promise<LatestOutdoorReadingResult | null>;
   getLatestOutdoorForecast?: () => Promise<LatestOutdoorForecastResult | null>;
   getOutdoorReadingsHistory?: (hours?: number, limit?: number) => Promise<OutdoorReading[]>;
@@ -96,6 +100,7 @@ export function createFirestoreDataService(db?: Firestore): AirQualityDataServic
     getReadingsHistory: (options) => getReadingsHistory(options, resolveDb()),
     getAirQualitySummary: (options) => getAirQualitySummary(options, resolveDb()),
     getSensorStatus: (options) => getSensorStatus(options, resolveDb()),
+    compareRooms: (options) => compareRooms(options, resolveDb()),
     getLatestOutdoorReading: () => getLatestOutdoorReading(resolveDb()),
     getLatestOutdoorForecast: () => getLatestOutdoorForecast(resolveDb()),
     getOutdoorReadingsHistory: (hours, limit) =>
@@ -815,4 +820,30 @@ export function registerAirQualityTools(
   );
 
   registerExperimentMcpTools(server, service);
+
+  server.registerTool(
+    "compare_rooms",
+    {
+      title: "Compare Rooms Across the Whole House",
+      description:
+        "Compares live readings across every indoor sensor node (including full hubs and CO2-only satellites), computes whole-house and per-floor averages (excluding null PM satellites from PM2.5 averages), detects zero-energy internal CO2 dilution opportunities (e.g., opening an interior door to equalize with a fresher room), and surfaces localized PM2.5 source gradients.",
+      inputSchema: {},
+      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    },
+    async () => {
+      try {
+        if (service.compareRooms) {
+          const comparison = await service.compareRooms();
+          return jsonToolResult(comparison);
+        }
+        const status = await service.getSensorStatus();
+        const comparison = compareRoomsFromSnapshots(status.devices, {}, {
+          checkedAt: status.checked_at,
+        });
+        return jsonToolResult(comparison);
+      } catch (error) {
+        return errorToolResult("compare_rooms", error);
+      }
+    }
+  );
 }

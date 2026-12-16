@@ -141,6 +141,8 @@
 
               <div id="outdoor-card-slot" class="outdoor-slot"></div>
 
+              <div id="whole-house-slot" class="whole-house-slot" hidden></div>
+
               <div id="device-cards" class="device-grid"></div>
             </section>
 
@@ -390,6 +392,26 @@
           >
           <div id="cfg-location-error" class="error-msg">
             <span role="img" aria-label="Error">!</span> Use 1–64 characters starting with a letter or number (letters, numbers, <code>-</code>, <code>_</code> only).
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cfg-floor">Floor / Zone <span class="field__optional">(optional)</span></label>
+          <span id="cfg-floor-hint" class="field__hint">
+            Optional 1–32 character slug (e.g. <code>main</code>, <code>upstairs</code>, <code>basement</code>). Leave blank to unset.
+          </span>
+          <input
+            id="cfg-floor"
+            name="floor"
+            type="text"
+            maxlength="32"
+            pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,31}"
+            placeholder="e.g. main, upstairs, basement"
+            aria-describedby="cfg-floor-hint"
+            data-error="cfg-floor-error"
+          >
+          <div id="cfg-floor-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Leave blank or use 1–32 characters starting with a letter or number (letters, numbers, <code>-</code>, <code>_</code> only).
           </div>
         </div>
 

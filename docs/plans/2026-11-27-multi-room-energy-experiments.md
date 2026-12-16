@@ -86,12 +86,12 @@ Transform the single-node air quality monitor into a 2–3 node mixed-fleet whol
   - Optional `floor` (`string | null`, safe slug `<= 32` chars) is permitted on `device_configs/{deviceId}` (Admin SDK written).
   - Extend `scripts/verify_device_configs_rules.py` to test both legacy full-hub writes and `SCD-40`-only satellite writes (plus reject negative/out-of-range non-null PM values).
 - [x] **Null-Safe Backend Services (`functions/src/services/firestore/types.ts`, `rollups.ts`, `readings.ts`, `analytics.ts`, `devices.ts`, `deviceConfigs.ts`, `outdoor.ts`, `api/schemas.ts`):** Update `AirQualityReading`, `DeviceLatestReadingSnapshot`, `CompactIndoorSample`, `assessReadingHealth()`, `computeAirQualitySummary()`, and `computeIndoorOutdoorDelta()` so missing PM/AQI fields stay strictly `null` (never coerced to `0`!)—preventing `SCD-40`-only satellites from diluting house PM₂.₅ averages or reporting false `0 µg/m³` Good AQI. Support optional `floor` on `DeviceConfig` and `updateDeviceConfigSchema`. Offline checks passed. `firebase deploy --only functions` updated `mcp` and `syncOutdoorOnReading` in `us-east1` on 2026-11-27 at 8:57 PM America/Detroit. Hosting was not deployed.
-- [ ] **Unified Auto-Detecting Firmware `v1.4.0` (`firmware/app.py`, `firmware/firestore_client.py`, `scripts/test_firmware_local.py`):**
+- [x] **Unified Auto-Detecting Firmware `v1.4.0` (`firmware/app.py`, `firmware/firestore_client.py`, `scripts/test_firmware_local.py`):**
   - Update `init_sensors(i2c)` in `firmware/app.py` to require `SCD-40 (0x62)` and auto-detect `PMSA003I (0x12)`:
     - Present → `active_sensors = ["SCD-40", "PMSA003I"]`, full reading payload.
     - Absent → `active_sensors = ["SCD-40"]`, log `[I2C] Running in SCD-40 satellite mode (no PMSA003I detected)`, publish `null` for PM/AQI/particle fields.
   - Bump `FIRMWARE_VERSION = "1.4.0"` and update `firmware/firestore_client.py` to serialize `None` as `{ "nullValue": None }` for nullable PM/AQI fields.
-- [ ] **Null-Safe Web UI (`web/app.js`, `web/charts.js`, `web/index.html`):** Render satellite cards cleanly with `CO₂ / Temp / Humidity` and a `CO₂ Satellite` badge (muting/omitting PM₂.₅/AQI slots instead of showing `0` or `NaN`), expose optional `Floor` field in the Device Settings drawer, and skip `null` PM samples gracefully in `charts.js`.
+- [x] **Null-Safe Web UI (`web/app.js`, `web/charts.js`, `web/index.html`, `web/styles.css`):** Render satellite cards cleanly with `CO₂ / Temp / Humidity` and a `CO₂ Satellite` badge (muting/omitting PM₂.₅/AQI slots instead of showing `0` or `NaN`), expose optional `Floor` field in the Device Settings drawer, and skip `null` PM samples gracefully in `charts.js`.
 
 **Validation Gate 3 (Deploy Rules First → Firmware & Backend → Cloud Deploy Gate):**
 - Command / check:
@@ -105,15 +105,15 @@ Transform the single-node air quality monitor into a 2–3 node mixed-fleet whol
 
 ### Phase 4: Multi-Room Whole-House Intelligence (`compare_rooms` & Dashboard Overlays)
 **Changes:**
-- [ ] **Multi-Room Analytics Service (`functions/src/services/firestore/multiRoom.ts` + re-exports in `firestore.ts`):** Implement `compareRooms()` computing:
+- [x] **Multi-Room Analytics Service (`functions/src/services/firestore/multiRoom.ts` + re-exports in `firestore.ts`):** Implement `compareRooms()` computing:
   - Per-room latest snapshot (`device_id`, `location`, `floor`, `sensors`, `is_stale`, `co2_ppm`, `pm2_5_ug_m3`, `temperature_f`, `humidity_percent`, `dew_point_f`).
   - Whole-house summary (indoor averages, worst CO₂ room, worst PM₂.₅ room across PM-capable hubs only, min/max temp & humidity spread, and per-floor averages when `floor` is configured).
   - **Zero-Energy Internal Dilution Detector:** Flags when any room has elevated CO₂ (`> 1000 ppm`) while another indoor room is substantially fresher (`>= 250 ppm` lower and `< 850 ppm`), surfacing an indoor equalization opportunity (e.g., *"Open bedroom door to equalize with main floor — 0 energy tax"*), and flags PM₂.₅ gradients (`>= 10 µg/m³` spread across PM hubs) to pinpoint active particle sources.
-- [ ] **API & MCP (`functions/src/api/routes/telemetry.ts`, `functions/src/mcp/tools.ts`, `functions/src/mcp/prompts.ts`):**
+- [x] **API & MCP (`functions/src/api/routes/telemetry.ts`, `functions/src/mcp/tools.ts`, `functions/src/mcp/prompts.ts`):**
   - Attach `whole_house` summary and `dilution_opportunities` to `/api/dashboard/overview`.
   - Support `device_id=all` multi-series history response on `/api/readings/history` (using `daily_rollups` so read cost stays minimal).
   - Register read-only MCP tool `compare_rooms` and update `analyze_indoor_air` prompt to call `compare_rooms` first when multiple sensors exist.
-- [ ] **Web Dashboard Multi-Room UI (`web/index.html`, `web/charts.js`, `web/app.js`, `web/styles.css`):**
+- [x] **Web Dashboard Multi-Room UI (`web/index.html`, `web/charts.js`, `web/app.js`, `web/styles.css`):**
   - Add a **Whole-House Summary & Dilution Banner** above room cards whenever `>= 2` sensors exist (cleanly hidden when only 1 sensor exists).
   - Add **Compare All Rooms** multi-line overlay mode to `web/charts.js` (color-coded per room + dashed Outdoor line + synchronized hover tooltip).
 
@@ -131,7 +131,7 @@ Transform the single-node air quality monitor into a 2–3 node mixed-fleet whol
 - [ ] **Per-Device Provisioning CLI (`functions/src/scripts/provisionDevice.ts` + `provision:device` script in `functions/package.json`):**
   - Supports `--device-id`, `--location`, `--floor`, `--dry-run` (default safe dry-run unless `--apply` is passed), and `--migrate-existing` (to bind Node #1's existing Auth UID to `feather-s3-01`).
   - Under `--apply`: creates a dedicated Firebase Auth email/password user for the node (password generated cryptographically at runtime, never hardcoded), writes `authorized_devices/{uid}` with `{ device_id }` (activating per-device UID isolation in `firestore.rules`), seeds `device_configs/{device_id}` (with `floor`), and prints a ready-to-paste `settings.toml` block to stdout without writing secrets into tracked files.
-- [ ] **Compact `SCD-40`-Only Satellite Enclosure (`enclosure/speakcad-satellite-prompt.txt`):** Adapt the proven screwless sliding-dovetail thermally-baffled design in `enclosure/speakcad-prompt.txt` into a smaller two-zone footprint (ESP32-S3 Feather + SCD-40 + compact STEMMA QT cable bay, omitting Zone 2 PMSA003I and rear fan grilles) for faster Bambu Lab X1 Carbon prints. Use one 50 mm STEMMA QT cable (100 mm only if the boards cannot sit that close) and no spool posts; parts and quantities are in [`docs/15-fleet-hardware-and-bom.md`](../15-fleet-hardware-and-bom.md).
+- [x] **Compact `SCD-40`-Only Satellite Enclosure (`enclosure/speakcad-satellite-prompt.txt`):** Adapt the proven screwless sliding-dovetail thermally-baffled design in `enclosure/speakcad-prompt.txt` into a smaller two-zone footprint (ESP32-S3 Feather + SCD-40 + compact STEMMA QT cable bay, omitting Zone 2 PMSA003I and rear fan grilles) for faster Bambu Lab X1 Carbon prints. Use one 50 mm STEMMA QT cable (100 mm only if the boards cannot sit that close) and no spool posts; parts and quantities are in [`docs/15-fleet-hardware-and-bom.md`](../15-fleet-hardware-and-bom.md).
 - [ ] **Offline Provisioning Validation:** Add unit checks validating `provisionDevice.ts` CLI arg parsing, safe dry-run behavior, and `authorized_devices` / `device_configs` payload schemas.
 
 **Validation Gate 5:**

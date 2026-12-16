@@ -662,6 +662,9 @@ async function main(): Promise<void> {
     assert.equal(devices.length, 1);
     assert.equal(devices[0].config_sync_status, "synced");
     assert.ok(devices[0].health_context);
+    assert.ok(overview.body.whole_house);
+    assert.ok(Array.isArray(overview.body.dilution_opportunities));
+    assert.ok(Array.isArray(overview.body.pm_gradients));
 
     const history = await apiRequest(
       baseUrl,
@@ -1249,6 +1252,21 @@ async function main(): Promise<void> {
     assert.equal(wifiCfg.target_firmware_version, beforeWifiCfg.target_firmware_version);
     console.log(
       "[PASS] 15. POST /api/devices/:deviceId/wifi-setup enforces auth, stamps wifi_setup_requested_at, and preserves other fields"
+    );
+
+    // 16. Multi-room history query (?device_id=all) returns grouped series
+    const allHistory = await apiRequest(
+      baseUrl,
+      "GET",
+      "/api/readings/history?device_id=all&hours=24&period=24h",
+      { token: ownerJwt }
+    );
+    assert.equal(allHistory.status, 200);
+    assert.equal(allHistory.body.mode, "all");
+    assert.ok(Array.isArray(allHistory.body.series));
+    assert.ok((allHistory.body.series as unknown[]).length >= 1);
+    console.log(
+      "[PASS] 16. GET /api/readings/history?device_id=all returns mode='all' and grouped per-device series"
     );
 
     console.log("\nAll Dashboard API & WorkOS Auth verification checks passed!");

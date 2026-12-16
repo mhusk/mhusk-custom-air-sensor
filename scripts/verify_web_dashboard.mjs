@@ -31,6 +31,7 @@ import {
   toBase64Url,
 } from "../web/auth.js";
 import {
+  buildMultiSeriesHoverSnapshot,
   buildSeriesSegments,
   computeNiceDomain,
   findNearestPointIndex,
@@ -419,6 +420,67 @@ await runCheck("index.html, styles.css, and firebase.json enforce hardened form,
   assert.match(csp, /object-src 'none'/);
   assert.match(csp, /form-action 'self'/);
   assert.match(perms, /geolocation=\(self\)/);
+});
+
+await runCheck("Web UI handles SCD-40-only satellites and optional floor field without null coercion", () => {
+  const html = fs.readFileSync(path.join(repoRoot, "web/index.html"), "utf8");
+  const appJs = fs.readFileSync(path.join(repoRoot, "web/app.js"), "utf8");
+
+  assert.match(html, /id="cfg-floor"/);
+  assert.ok(Number.isNaN(toFiniteNumberOrNaN(null)));
+  assert.ok(Number.isNaN(toFiniteNumberOrNaN(undefined)));
+  assert.equal(toFiniteNumberOrNaN(0), 0);
+
+  assert.match(appJs, /function isCo2OnlySatellite\(/);
+  assert.match(appJs, /CO₂ Satellite/);
+  assert.match(appJs, /cfgFloor/);
+  assert.match(appJs, /metrics-grid--satellite/);
+});
+
+await runCheck("Multi-room banner, Compare All Rooms chart selector, and synchronized multi-series hover work", () => {
+  const html = fs.readFileSync(path.join(repoRoot, "web/index.html"), "utf8");
+  const appJs = fs.readFileSync(path.join(repoRoot, "web/app.js"), "utf8");
+
+  assert.match(html, /id="whole-house-slot"/);
+  assert.match(appJs, /function renderWholeHouseBanner\(/);
+  assert.match(appJs, /renderMultiSeriesChartCard/);
+  assert.match(appJs, /Compare All Rooms/);
+
+  const snapshot = buildMultiSeriesHoverSnapshot(
+    [
+      {
+        id: "feather-s3-01",
+        label: "Master Bedroom",
+        colorVar: "--chart-room-1",
+        points: [
+          { timeMs: 1000, value: 950 },
+          { timeMs: 5000, value: 1120 },
+        ],
+      },
+      {
+        id: "feather-s3-02",
+        label: "Kitchen Living",
+        colorVar: "--chart-room-2",
+        points: [
+          { timeMs: 1200, value: 580 },
+          { timeMs: 4900, value: 620 },
+        ],
+      },
+      {
+        id: "feather-s3-03",
+        label: "Home Office",
+        colorVar: "--chart-room-3",
+        points: [], // e.g., CO2 satellite in PM2.5 chart
+      },
+    ],
+    4950,
+    1000
+  );
+
+  assert.equal(snapshot.length, 3);
+  assert.equal(snapshot[0].point?.value, 1120);
+  assert.equal(snapshot[1].point?.value, 620);
+  assert.equal(snapshot[2].point, null);
 });
 
 console.log(`\nAll ${passed} Step 15 offline checks passed!`);

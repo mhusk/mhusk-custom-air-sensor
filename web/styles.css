@@ -56,6 +56,15 @@
   --chart-hum-light: #7c3aed;
   --chart-hum-dark: #a78bfa;
 
+  --chart-room-1-light: #0f766e;
+  --chart-room-1-dark: #2dd4bf;
+  --chart-room-2-light: #2563eb;
+  --chart-room-2-dark: #60a5fa;
+  --chart-room-3-light: #c2410c;
+  --chart-room-3-dark: #fb923c;
+  --chart-room-4-light: #7c3aed;
+  --chart-room-4-dark: #a78bfa;
+
   --focus-ring-light: #0d9488;
   --focus-ring-dark: #5eead4;
 
@@ -81,6 +90,10 @@
   --chart-pm25: var(--chart-pm25-light);
   --chart-temp: var(--chart-temp-light);
   --chart-hum: var(--chart-hum-light);
+  --chart-room-1: var(--chart-room-1-light);
+  --chart-room-2: var(--chart-room-2-light);
+  --chart-room-3: var(--chart-room-3-light);
+  --chart-room-4: var(--chart-room-4-light);
   --focus-ring: var(--focus-ring-light);
 
   /* Fallback for browsers supporting prefers-color-scheme but not light-dark() */
@@ -106,6 +119,10 @@
     --chart-pm25: var(--chart-pm25-dark);
     --chart-temp: var(--chart-temp-dark);
     --chart-hum: var(--chart-hum-dark);
+    --chart-room-1: var(--chart-room-1-dark);
+    --chart-room-2: var(--chart-room-2-dark);
+    --chart-room-3: var(--chart-room-3-dark);
+    --chart-room-4: var(--chart-room-4-dark);
     --focus-ring: var(--focus-ring-dark);
   }
 
@@ -132,6 +149,10 @@
     --chart-pm25: light-dark(var(--chart-pm25-light), var(--chart-pm25-dark));
     --chart-temp: light-dark(var(--chart-temp-light), var(--chart-temp-dark));
     --chart-hum: light-dark(var(--chart-hum-light), var(--chart-hum-dark));
+    --chart-room-1: light-dark(var(--chart-room-1-light), var(--chart-room-1-dark));
+    --chart-room-2: light-dark(var(--chart-room-2-light), var(--chart-room-2-dark));
+    --chart-room-3: light-dark(var(--chart-room-3-light), var(--chart-room-3-dark));
+    --chart-room-4: light-dark(var(--chart-room-4-light), var(--chart-room-4-dark));
     --focus-ring: light-dark(var(--focus-ring-light), var(--focus-ring-dark));
   }
 
@@ -630,6 +651,10 @@ input:focus-visible {
 @media (min-width: 640px) {
   .metrics-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .metrics-grid--satellite {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -2018,4 +2043,116 @@ input[type="checkbox"][switch].switch-fallback:checked::after {
   display: grid;
   gap: 0.15rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * Phase 4 — Whole-House Summary, Dilution Callouts & Multi-Room Charts
+ * ============================================================================ */
+
+.whole-house-slot {
+  margin-bottom: 1rem;
+}
+
+.whole-house-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.2rem;
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: 0.85rem;
+}
+
+.whole-house-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.whole-house-card__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.whole-house-card__sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.whole-house-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.7rem;
+}
+
+.whole-house-floors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.whole-house-floor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dilution-callout {
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.dilution-callout--good {
+  background-color: var(--good-bg);
+  color: var(--good-text);
+  border-color: color-mix(in srgb, var(--good-text) 25%, transparent);
+}
+
+.dilution-callout--warn {
+  background-color: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn-text) 25%, transparent);
+}
+
+.chart-readout-series {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem 0.65rem;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-readout-series__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.chart-readout-series__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }

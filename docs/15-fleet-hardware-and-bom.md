@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **1** | Full hub (already built) | Master bedroom | ESP32-S3 Feather + SCD-40 + PMSA003I | Keep the printed enclosure, including its 300 mm cables and spool posts |
 | **2** | Full hub (buy and print) | Assigned when the node is provisioned | ESP32-S3 Feather + SCD-40 + PMSA003I | New, smaller print: shortest cables that reach, no spool posts |
-| **3** | CO₂ satellite (buy and print) | Assigned when the node is provisioned | ESP32-S3 Feather + SCD-40 | New compact print: one short cable, no spool posts, no particle sensor |
+| **3** | CO₂ satellite (buy and print) | Assigned when the node is provisioned | ESP32-S3 Feather + SCD-40 | New compact print ([`speakcad-satellite-prompt.txt`](../enclosure/speakcad-satellite-prompt.txt)): one short cable, no spool posts, no particle sensor |
 
 Nodes 1 and 2 measure CO₂, temperature, humidity, and particulate matter. Node 3 measures CO₂, temperature, and humidity only. A missing particle sensor stays a missing sensor. It is not a zero reading.
 

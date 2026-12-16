@@ -32,6 +32,16 @@ export {
 } from "./firestore/deviceConfigs.js";
 export { getSensorStatus } from "./firestore/devices.js";
 export {
+  compareRooms,
+  compareRoomsFromSnapshots,
+  type CompareRoomsResult,
+  type DilutionOpportunity,
+  type FloorSummary,
+  type PmGradientAlert,
+  type RoomComparisonSnapshot,
+  type WholeHouseSummary,
+} from "./firestore/multiRoom.js";
+export {
   MAX_OTA_FILE_BYTES,
   OTA_FILENAME_REGEX,
   PROTECTED_FIRMWARE_FILES,
@@ -45,8 +55,11 @@ export {
 export {
   getAirQualitySummary,
   getLatestReading,
+  getMultiRoomReadingsHistoryWithSummary,
   getReadingsHistory,
   getReadingsHistoryWithSummary,
+  groupMultiRoomHistorySeries,
+  type MultiRoomHistorySeries,
 } from "./firestore/readings.js";
 export {
   appendIndoorRollupFromRawDoc,
