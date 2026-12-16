@@ -435,6 +435,17 @@ await runCheck("Web UI handles SCD-40-only satellites and optional floor field w
   assert.match(appJs, /CO₂ Satellite/);
   assert.match(appJs, /cfgFloor/);
   assert.match(appJs, /metrics-grid--satellite/);
+  assert.match(appJs, /device-card__seen/);
+  assert.match(appJs, /shareMetricGrid/);
+
+  const css = fs.readFileSync(path.join(repoRoot, "web/styles.css"), "utf8");
+  assert.match(
+    css,
+    /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*28rem\),\s*1fr\)\)/
+  );
+  assert.match(css, /@container device-card \(width >= 40rem\)/);
+  assert.match(css, /\.tablist\s*\{[^}]*flex-wrap:\s*wrap/s);
+  assert.doesNotMatch(css, /\.tablist\s*\{[^}]*overflow-x:\s*auto/s);
 });
 
 await runCheck("Multi-room banner, Compare All Rooms chart selector, and synchronized multi-series hover work", () => {

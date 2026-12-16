@@ -1158,12 +1158,16 @@ function renderDeviceCards() {
     top.className = "device-card__top";
 
     const idWrap = document.createElement("div");
+    idWrap.className = "device-card__identity";
     const roomEl = document.createElement("h2");
     roomEl.className = "device-card__room";
     roomEl.textContent = formatRoomName(device.location);
     const subEl = document.createElement("p");
     subEl.className = "device-card__id";
-    subEl.textContent = `${device.device_id} · seen ${formatMinutesAgo(device.minutes_since_last_seen)}`;
+    const seenEl = document.createElement("span");
+    seenEl.className = "device-card__seen";
+    seenEl.textContent = `seen ${formatMinutesAgo(device.minutes_since_last_seen)}`;
+    subEl.append(document.createTextNode(`${device.device_id} · `), seenEl);
     idWrap.append(roomEl, subEl);
 
     const badges = document.createElement("div");
@@ -1197,10 +1201,14 @@ function renderDeviceCards() {
     top.append(idWrap, badges);
     card.append(top);
 
-    // Hero Metrics (4 tiles for full hubs; 3 tiles for CO2-only satellites)
+    // Hero metrics. A lone satellite keeps its 3-tile card. Once several
+    // sensors share the page, every card uses the same four tiles so the
+    // row lines up; unmeasured PM/AQI stay an em dash (never 0).
     const satelliteMode = isCo2OnlySatellite(device);
+    const shareMetricGrid = overview.devices.length > 1;
     const grid = document.createElement("div");
-    grid.className = satelliteMode ? "metrics-grid metrics-grid--satellite" : "metrics-grid";
+    grid.className =
+      satelliteMode && !shareMetricGrid ? "metrics-grid metrics-grid--satellite" : "metrics-grid";
 
     const buildTile = (label, valueText, unitText, subText, pillTone) => {
       const tile = document.createElement("div");
@@ -1233,7 +1241,12 @@ function renderDeviceCards() {
     };
 
     if (latest) {
-      if (satelliteMode && latest.pm2_5_ug_m3 == null && latest.aqi_us == null) {
+      if (
+        satelliteMode &&
+        !shareMetricGrid &&
+        latest.pm2_5_ug_m3 == null &&
+        latest.aqi_us == null
+      ) {
         grid.append(
           buildTile(
             "CO2",

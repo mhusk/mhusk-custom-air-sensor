@@ -92,6 +92,7 @@ Transform the single-node air quality monitor into a 2–3 node mixed-fleet whol
     - Absent → `active_sensors = ["SCD-40"]`, log `[I2C] Running in SCD-40 satellite mode (no PMSA003I detected)`, publish `null` for PM/AQI/particle fields.
   - Bump `FIRMWARE_VERSION = "1.4.0"` and update `firmware/firestore_client.py` to serialize `None` as `{ "nullValue": None }` for nullable PM/AQI fields.
 - [x] **Null-Safe Web UI (`web/app.js`, `web/charts.js`, `web/index.html`, `web/styles.css`):** Render satellite cards cleanly with `CO₂ / Temp / Humidity` and a `CO₂ Satellite` badge (muting/omitting PM₂.₅/AQI slots instead of showing `0` or `NaN`), expose optional `Floor` field in the Device Settings drawer, and skip `null` PM samples gracefully in `charts.js`.
+- [x] **Fleet card layout (`web/styles.css`, `web/app.js`):** One sensor stays the full-width card (wide hub: four metric columns; lone satellite: three). Two or more sensors use at most two columns. Inside those cards the header stacks so “seen … ago” and “Config vN synced” stay on one line, and every card uses the same four tiles (unmeasured PM/AQI render as an em dash with the existing unavailable label, never `0`). Dashboard tabs wrap onto a second line on a phone and stay above the room cards. Readings, health labels, and energy-tax copy are unchanged.
 
 **Validation Gate 3 (Deploy Rules First → Firmware & Backend → Cloud Deploy Gate):**
 - Command / check:

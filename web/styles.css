@@ -597,11 +597,17 @@ input:focus-visible {
 
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  /* 28rem is wide enough for a readable header and a 2×2 metric grid.
+     auto-fit then fits one column on a phone and at most two in the
+     1120px dashboard, so three sensors never share one cramped row.
+     A single sensor still stretches to the full container. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
   gap: 1rem;
 }
 
 .device-card {
+  container-type: inline-size;
+  container-name: device-card;
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -609,6 +615,7 @@ input:focus-visible {
   box-shadow: var(--shadow-card);
   display: grid;
   gap: 1.1rem;
+  min-width: 0;
 }
 
 .device-card--selected {
@@ -620,6 +627,10 @@ input:focus-visible {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.device-card__identity {
+  min-width: 0;
 }
 
 .device-card__room {
@@ -635,11 +646,16 @@ input:focus-visible {
   color: var(--text-muted);
 }
 
+.device-card__seen {
+  white-space: nowrap;
+}
+
 .device-card__badges {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.4rem;
+  max-width: 100%;
 }
 
 .metrics-grid {
@@ -648,7 +664,21 @@ input:focus-visible {
   gap: 0.75rem;
 }
 
-@media (min-width: 640px) {
+/* Metric columns follow the card, not the viewport. A full-width single
+   sensor (desktop) stays 4-across, or 3-across for a lone satellite.
+   A half-width fleet card stays 2×2 so values and units do not collide. */
+@container device-card (width < 36rem) {
+  .device-card__top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .device-card__badges {
+    justify-content: flex-start;
+  }
+}
+
+@container device-card (width >= 40rem) {
   .metrics-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -1352,24 +1382,20 @@ input[type="checkbox"][switch].switch-fallback:checked::after {
 }
 
 .tablist {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 2;
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scroll-snap-type: inline proximity;
-  gap: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.25rem;
   border-bottom: 1px solid var(--border);
   margin-bottom: 1.5rem;
-  scrollbar-width: none;
-}
-
-.tablist::-webkit-scrollbar {
-  display: none;
+  background-color: var(--bg);
 }
 
 .tablist__tab {
   position: relative;
   flex: none;
-  scroll-snap-align: start;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
