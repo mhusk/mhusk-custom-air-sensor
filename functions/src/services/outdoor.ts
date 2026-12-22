@@ -1,6 +1,7 @@
 import {
   Timestamp,
   type DocumentData,
+  type DocumentSnapshot,
   type Firestore,
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
@@ -1113,6 +1114,49 @@ export function buildOutdoorReadingDocId(
   return `outdoor_${new Date(bucketMs).toISOString().replace(/[:.]/g, "-")}`;
 }
 
+type SiteSyncState =
+  | { status: "unconfigured" }
+  | { status: "cached_fresh"; siteConfig: SiteLocationConfig; minutesAgo: number }
+  | { status: "sync_in_progress"; siteConfig: SiteLocationConfig }
+  | { status: "needs_lease"; siteConfig: SiteLocationConfig };
+
+function evaluateSiteSyncState(
+  snap: DocumentSnapshot<DocumentData>,
+  now: Date
+): SiteSyncState {
+  if (!snap.exists) {
+    return { status: "unconfigured" };
+  }
+  const data = snap.data();
+  const cfg = data ? mapSiteLocationConfigDoc(snap.id, data) : null;
+  if (!cfg) {
+    return { status: "unconfigured" };
+  }
+
+  const lastSynced = parseTimestampToDateOrNull(data?.outdoor_last_synced_at);
+  if (lastSynced) {
+    const elapsedMs = Math.max(0, now.getTime() - lastSynced.getTime());
+    const pollMs = cfg.outdoor_poll_interval_minutes * 60_000;
+    if (elapsedMs < pollMs) {
+      return {
+        status: "cached_fresh",
+        siteConfig: cfg,
+        minutesAgo: roundTo(elapsedMs / 60_000, 1),
+      };
+    }
+  }
+
+  const lastAttempt = parseTimestampToDateOrNull(data?.outdoor_last_sync_attempt_at);
+  if (lastAttempt) {
+    const attemptAgeMs = Math.max(0, now.getTime() - lastAttempt.getTime());
+    if (attemptAgeMs < OUTDOOR_SYNC_LEASE_MS) {
+      return { status: "sync_in_progress", siteConfig: cfg };
+    }
+  }
+
+  return { status: "needs_lease", siteConfig: cfg };
+}
+
 /**
  * Checks whether a fresh outdoor weather + AQI reading should be fetched from
  * Open-Meteo and written to `outdoor_readings`.
@@ -1143,42 +1187,40 @@ export async function syncOutdoorReadingIfStale(
   let siteConfig: SiteLocationConfig | null = null;
 
   if (!force) {
+    // Fast-path: single plain read avoids opening a Firestore transaction on
+    // unconfigured or cached-fresh steady-state sensor readings.
+    const preSnap = await siteRef.get();
+    const preState = evaluateSiteSyncState(preSnap, now);
+
+    if (preState.status === "unconfigured") {
+      return {
+        synced: false,
+        reason: "site_location_not_configured",
+        reading: null,
+      };
+    }
+
+    if (preState.status === "cached_fresh" || preState.status === "sync_in_progress") {
+      const latest = includeReading ? await getLatestOutdoorReading(db, now) : null;
+      return {
+        synced: false,
+        reason:
+          preState.status === "cached_fresh"
+            ? `cached_fresh (${preState.minutesAgo}m < ${preState.siteConfig.outdoor_poll_interval_minutes}m)`
+            : "sync_in_progress",
+        reading: latest?.reading ?? null,
+      };
+    }
+
     type LeaseOutcome =
-      | { status: "unconfigured" }
-      | { status: "cached_fresh"; siteConfig: SiteLocationConfig; minutesAgo: number }
-      | { status: "sync_in_progress"; siteConfig: SiteLocationConfig }
+      | Exclude<SiteSyncState, { status: "needs_lease" }>
       | { status: "acquired"; siteConfig: SiteLocationConfig };
 
     const lease: LeaseOutcome = await db.runTransaction(async (tx) => {
       const snap = await tx.get(siteRef);
-      if (!snap.exists) {
-        return { status: "unconfigured" };
-      }
-      const data = snap.data();
-      const cfg = data ? mapSiteLocationConfigDoc(snap.id, data) : null;
-      if (!cfg) {
-        return { status: "unconfigured" };
-      }
-
-      const lastSynced = parseTimestampToDateOrNull(data?.outdoor_last_synced_at);
-      if (lastSynced) {
-        const elapsedMs = Math.max(0, now.getTime() - lastSynced.getTime());
-        const pollMs = cfg.outdoor_poll_interval_minutes * 60_000;
-        if (elapsedMs < pollMs) {
-          return {
-            status: "cached_fresh",
-            siteConfig: cfg,
-            minutesAgo: roundTo(elapsedMs / 60_000, 1),
-          };
-        }
-      }
-
-      const lastAttempt = parseTimestampToDateOrNull(data?.outdoor_last_sync_attempt_at);
-      if (lastAttempt) {
-        const attemptAgeMs = Math.max(0, now.getTime() - lastAttempt.getTime());
-        if (attemptAgeMs < OUTDOOR_SYNC_LEASE_MS) {
-          return { status: "sync_in_progress", siteConfig: cfg };
-        }
+      const state = evaluateSiteSyncState(snap, now);
+      if (state.status !== "needs_lease") {
+        return state;
       }
 
       tx.set(
@@ -1186,7 +1228,7 @@ export async function syncOutdoorReadingIfStale(
         { outdoor_last_sync_attempt_at: Timestamp.fromDate(now) },
         { merge: true }
       );
-      return { status: "acquired", siteConfig: cfg };
+      return { status: "acquired", siteConfig: state.siteConfig };
     });
 
     if (lease.status === "unconfigured") {

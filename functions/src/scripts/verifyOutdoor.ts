@@ -809,6 +809,7 @@ async function testConcurrentOutdoorSyncCoalescing(): Promise<void> {
   ]);
 
   let readCount = 0;
+  let transactionCalls = 0;
   let txLock: Promise<void> = Promise.resolve();
   const mergeDocData = (
     existing: Record<string, unknown>,
@@ -894,6 +895,7 @@ async function testConcurrentOutdoorSyncCoalescing(): Promise<void> {
       };
     },
     async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+      transactionCalls += 1;
       const prev = txLock;
       let release!: () => void;
       txLock = new Promise<void>((resolve) => {
@@ -1004,8 +1006,9 @@ async function testConcurrentOutdoorSyncCoalescing(): Promise<void> {
   assert.ok(forecastDoc, "Expected outdoor_forecasts/home to be populated");
   assert.equal((forecastDoc.hours as unknown[]).length, 2);
 
-  // Verify includeReading: false performs only 1 Firestore read on cached_fresh trigger hit
+  // Verify includeReading: false performs only 1 Firestore read and 0 transactions on cached_fresh trigger hit
   const readsBeforeCached = readCount;
+  const txBeforeCached = transactionCalls;
   const cachedOutcome = await syncOutdoorReadingIfStale({
     includeReading: false,
     db: mockDb,
@@ -1017,6 +1020,11 @@ async function testConcurrentOutdoorSyncCoalescing(): Promise<void> {
     readCount - readsBeforeCached,
     1,
     "Expected only 1 Firestore read (site_configs/home) when includeReading=false"
+  );
+  assert.equal(
+    transactionCalls - txBeforeCached,
+    0,
+    "Expected 0 Firestore transactions on cached_fresh fast-path hit"
   );
   assert.equal(batchCommits, 2, "Expected 2 atomic batch commits across the 2 syncs");
 
