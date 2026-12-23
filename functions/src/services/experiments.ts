@@ -2324,8 +2324,6 @@ export async function processReadingForExperiments(
   const db = options.db ?? getDb();
   const now = options.now ?? new Date();
 
-  const finalizedIds = await finalizeDuePendingExperiments({ db, now });
-
   const deviceId =
     typeof rawData.device_id === "string" ? rawData.device_id.trim() : "";
   const tsDate = parseTimestampToDateOrNull(rawData.timestamp);
@@ -2333,6 +2331,7 @@ export async function processReadingForExperiments(
   const pm25 = toFiniteNumberOrNull(rawData.pm2_5_ug_m3);
 
   if (!deviceId || !tsDate || co2 === null) {
+    const finalizedIds = await finalizeDuePendingExperiments({ db, now });
     return {
       detection: { detected: false, reason: "invalid_reading_payload" },
       finalized_ids: finalizedIds,
@@ -2344,16 +2343,19 @@ export async function processReadingForExperiments(
       ? rawData.location.trim()
       : "unknown";
 
-  const detection = await detectUnlabeledEventCandidate(
-    {
-      device_id: deviceId,
-      location,
-      timestamp: tsDate.toISOString(),
-      co2_ppm: co2,
-      pm2_5_ug_m3: pm25,
-    },
-    { db, now }
-  );
+  const [finalizedIds, detection] = await Promise.all([
+    finalizeDuePendingExperiments({ db, now }),
+    detectUnlabeledEventCandidate(
+      {
+        device_id: deviceId,
+        location,
+        timestamp: tsDate.toISOString(),
+        co2_ppm: co2,
+        pm2_5_ug_m3: pm25,
+      },
+      { db, now }
+    ),
+  ]);
 
   return {
     detection,

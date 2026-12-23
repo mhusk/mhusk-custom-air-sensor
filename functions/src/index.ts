@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { Firestore } from "firebase-admin/firestore";
-import { defineSecret } from "firebase-functions/params";
+import { defineSecret, defineString } from "firebase-functions/params";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 
@@ -42,12 +42,38 @@ function loadHttpRuntimeDeps(): Promise<HttpRuntimeDeps> {
   return httpDepsPromise;
 }
 
-// Google Cloud Secret Manager bindings (injected at Cloud Run runtime; never committed to Git)
+// Google Cloud Secret Manager bindings (only true secrets; injected at Cloud Run runtime)
 const workosApiKey = defineSecret("WORKOS_API_KEY");
-const workosClientId = defineSecret("WORKOS_CLIENT_ID");
-const workosAuthKitDomain = defineSecret("WORKOS_AUTHKIT_DOMAIN");
-const allowedUserEmails = defineSecret("ALLOWED_USER_EMAILS");
 const mcpBearerFallbackSecret = defineSecret("MCP_BEARER_FALLBACK_SECRET");
+
+// Non-secret runtime configuration parameters (stored as plain Cloud Run env vars
+// via gitignored `functions/.env.<project-id>`, avoiding Secret Manager version fees)
+const workosClientId = defineString("WORKOS_CLIENT_ID");
+const workosAuthKitDomain = defineString("WORKOS_AUTHKIT_DOMAIN");
+const allowedUserEmails = defineString("ALLOWED_USER_EMAILS");
+
+const KNOWN_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
+const KNOWN_AUTH_SERVER_PATH = "/.well-known/oauth-authorization-server";
+
+function isRecognizedHttpRoute(method: string | undefined, pathname: string): boolean {
+  if (
+    pathname === "/mcp" ||
+    pathname === "/" ||
+    pathname === "/api" ||
+    pathname.startsWith("/api/")
+  ) {
+    return true;
+  }
+  if (method === "GET") {
+    return (
+      pathname === "/health" ||
+      pathname === KNOWN_PROTECTED_RESOURCE_PATH ||
+      pathname === `${KNOWN_PROTECTED_RESOURCE_PATH}/mcp` ||
+      pathname === KNOWN_AUTH_SERVER_PATH
+    );
+  }
+  return false;
+}
 
 export interface IncomingMcpRequest extends IncomingMessage {
   auth?: AuthInfo;
@@ -70,6 +96,8 @@ export interface CreateMcpHttpHandlerOptions {
   loadAuthorizationServerMetadata?: (
     authkitDomain: string
   ) => Promise<Record<string, unknown>>;
+  /** Optional hook invoked when lazy HTTP runtime dependencies are loaded (for tests). */
+  onHttpDepsLoaded?: () => void;
 }
 
 function getHeaderString(value: string | string[] | undefined): string | undefined {
@@ -318,11 +346,6 @@ export function createMcpHttpHandler(
   let dashboardCache: DashboardResponseCache | null = null;
 
   return async (req: IncomingMcpRequest, res: ServerResponse): Promise<void> => {
-    const deps = await loadHttpRuntimeDeps();
-    dashboardCache ??= new deps.DashboardResponseCache();
-    const loadAuthServerMeta =
-      options.loadAuthorizationServerMetadata ?? deps.workos.fetchAuthorizationServerMetadata;
-
     const pathname = getNormalizedPathname(req);
     const authConfig = options.getAuthConfig();
     const trustedHosts = buildTrustedForwardedHostSet(authConfig);
@@ -347,6 +370,23 @@ export function createMcpHttpHandler(
       });
       return;
     }
+
+    // Fast-path unknown routes (e.g. internet bot scans) before lazy-loading MCP/WorkOS deps.
+    if (!isRecognizedHttpRoute(req.method, pathname)) {
+      sendJson(res, 404, {
+        error: "not_found",
+        message:
+          "Not found. Use POST /mcp for MCP requests, GET /.well-known/oauth-protected-resource for OAuth discovery, or GET /health.",
+      });
+      return;
+    }
+
+    options.onHttpDepsLoaded?.();
+    const deps = await loadHttpRuntimeDeps();
+    dashboardCache ??= new deps.DashboardResponseCache();
+    const loadAuthServerMeta =
+      options.loadAuthorizationServerMetadata ?? deps.workos.fetchAuthorizationServerMetadata;
+
     const authkitDomain = deps.workos.normalizeAuthKitDomain(authConfig.workosAuthKitDomain);
 
     // 1. Public liveness/health check (reveals zero secrets or user info)
@@ -526,13 +566,7 @@ export const mcp = onRequest(
     memory: "256MiB",
     timeoutSeconds: 60,
     maxInstances: 5,
-    secrets: [
-      workosApiKey,
-      workosClientId,
-      workosAuthKitDomain,
-      allowedUserEmails,
-      mcpBearerFallbackSecret,
-    ],
+    secrets: [workosApiKey, mcpBearerFallbackSecret],
   },
   async (req, res) => {
     await getCloudFunctionHandler()(req as IncomingMcpRequest, res);
@@ -551,6 +585,7 @@ export const syncOutdoorOnReading = onDocumentCreated(
   {
     document: "readings/{readingId}",
     region: "us-east1",
+    cpu: "gcf_gen1",
     memory: "256MiB",
     timeoutSeconds: 30,
     maxInstances: 2,

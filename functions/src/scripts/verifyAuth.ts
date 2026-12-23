@@ -463,6 +463,54 @@ async function main(): Promise<void> {
     );
     console.log("[PASS] /mcp retains open CORS for remote MCP clients");
 
+    // 16. Unknown 404 routes and OPTIONS preflights bypass lazy HTTP runtime dep loading
+    let depsLoadedCalls = 0;
+    const fastPathHandler = createMcpHttpHandler({
+      getAuthConfig: () => ({
+        workosApiKey: "unit-test-placeholder-api-key",
+        workosClientId: fakeClientId,
+        workosAuthKitDomain: fakeAuthKitDomain,
+        allowedUserEmails: "owner@example.com",
+        bearerFallbackSecret: testFallbackToken,
+      }),
+      service: createMockAirQualityService(),
+      onHttpDepsLoaded: () => {
+        depsLoadedCalls += 1;
+      },
+    });
+    const fastPathServer = http.createServer((req, res) => {
+      void fastPathHandler(req, res);
+    });
+    await new Promise<void>((resolve) => fastPathServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port: fpPort } = fastPathServer.address() as AddressInfo;
+      const fpOrigin = `http://127.0.0.1:${fpPort}`;
+
+      const probeRes = await fetch(`${fpOrigin}/wp-login.php`);
+      assert.equal(probeRes.status, 404);
+      assert.equal(depsLoadedCalls, 0, "Expected 404 route to skip loading HTTP runtime deps");
+
+      const preflightRes = await fetch(`${fpOrigin}/mcp`, {
+        method: "OPTIONS",
+        headers: { Origin: "https://inspector.modelcontextprotocol.io" },
+      });
+      assert.equal(preflightRes.status, 204);
+      assert.equal(
+        preflightRes.headers.get("access-control-allow-origin"),
+        "https://inspector.modelcontextprotocol.io"
+      );
+      assert.equal(depsLoadedCalls, 0, "Expected OPTIONS preflight to skip loading HTTP runtime deps");
+
+      const fpHealthRes = await fetch(`${fpOrigin}/health`);
+      assert.equal(fpHealthRes.status, 200);
+      assert.equal(depsLoadedCalls, 1, "Expected recognized /health route to load HTTP runtime deps");
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        fastPathServer.close((err) => (err ? reject(err) : resolve()))
+      );
+    }
+    console.log("[PASS] Unknown 404 and OPTIONS requests bypass lazy HTTP dependency loading");
+
     console.log("\nAll WorkOS OAuth 2.1, allowlist, and discovery checks passed!");
   } finally {
     await new Promise<void>((resolve, reject) => {
